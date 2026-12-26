@@ -53,6 +53,7 @@ import io.github.pablosoage.garita.ui.RecordedScreen
 import io.github.pablosoage.garita.ui.RecordingsScreen
 import io.github.pablosoage.garita.ui.SettingsTab
 import io.github.pablosoage.garita.ui.Theme
+import io.github.pablosoage.garita.ui.WallScreen
 import io.github.pablosoage.garita.ui.useHub
 import io.github.pablosoage.garita.update.AppUpdate
 import kotlinx.coroutines.launch
@@ -128,6 +129,7 @@ private fun Screens() {
             // Except in the first one: whoever comes back finds it as it was.
             Place.Main -> kept.SaveableStateProvider("main") { Tabs() }
             is Place.Live -> LiveScreen(here.camera)
+            is Place.Wall -> WallScreen(here.group)
             is Place.Recorded -> RecordedScreen(here.camera, here.start, here.end)
             is Place.Recordings -> RecordingsScreen(here.camera)
             is Place.CameraSettings -> CameraSettingsScreen(here.camera)

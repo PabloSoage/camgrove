@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Videocam
@@ -127,6 +128,17 @@ fun HomeTab() {
                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                     FilterChip(group == null, { group = null }, { Text(stringResource(R.string.all)) })
                     info.groups.keys.forEach { g -> FilterChip(group == g, { group = g }, { Text(g) }) }
+                }
+            }
+        }
+        if (cameras.count { it.online } > 1) {
+            whole("wall") {
+                FilledTonalButton(
+                    { Navigation.go(Place.Wall((target as? Target.Group)?.name)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                ) {
+                    Icon(Icons.Rounded.GridView, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.watch_all))
                 }
             }
         }

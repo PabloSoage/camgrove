@@ -21,6 +21,8 @@
     <string name="cameras">Cameras</string>
     <string name="alerts">Alerts</string>
     <string name="settings">Settings</string>
+    <string name="all_cameras">All the cameras</string>
+    <string name="watch_all">Watch them all live</string>
     <string name="live">Live</string>
     <string name="recordings">Recordings</string>
     <string name="welcome">Add your cameras to see them here</string>

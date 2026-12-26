@@ -20,6 +20,8 @@
     <string name="cameras">Cámaras</string>
     <string name="alerts">Avisos</string>
     <string name="settings">Ajustes</string>
+    <string name="all_cameras">Todas las cámaras</string>
+    <string name="watch_all">Verlas todas en directo</string>
     <string name="live">En directo</string>
     <string name="recordings">Grabaciones</string>
     <string name="welcome">Añade tus cámaras para verlas aquí</string>

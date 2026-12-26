@@ -16,7 +16,7 @@ together ("Night"), and a *guard* does them by itself: when somebody is seen at 
 
 **Live.** H.264 and H.265 decoded by the phone, with sound, without recording anything, and saying what the video *really*
 is: size, pictures per second and bitrate, measured and not declared. Photo, recording in the phone, talking through the
-camera, moving it, zoom, places it remembers.
+camera, moving it, zoom, places it remembers. Or all the cameras at once.
 
 **Alerts without a cloud.** With the photo, as a notification or as a phone call that fills the screen of a locked phone;
 each camera can have its own way. They are kept encrypted in the phone.

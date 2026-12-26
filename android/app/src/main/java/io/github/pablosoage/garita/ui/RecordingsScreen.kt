@@ -203,7 +203,7 @@ fun RecordedScreen(camera: String, start: String, end: String) {
     val at = (from + state.at).coerceAtMost(length)
     val video = @Composable { modifier: Modifier ->
         key(from, again) {
-            Video(camera, first.plusSeconds(from / 1000).format(MOMENT) + "/" + end, true, sound && speed == 100, modifier, { view = it }, { paused = !paused }) { state = it }
+            Video(camera, first.plusSeconds(from / 1000).format(MOMENT) + "/" + end, true, sound && speed == 100, modifier, onView = { view = it }, onTap = { paused = !paused }) { state = it }
         }
     }
     if (wide) return video(Modifier.fillMaxSize())

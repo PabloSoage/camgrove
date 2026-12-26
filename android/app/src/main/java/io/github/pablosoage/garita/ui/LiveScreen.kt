@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,7 +30,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +91,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -118,6 +124,7 @@ fun Video(
     main: Boolean,
     sound: Boolean,
     modifier: Modifier = Modifier,
+    closer: Boolean = true,
     onView: (View?) -> Unit = {},
     onTap: () -> Unit = {},
     onState: (Playing) -> Unit = {},
@@ -144,8 +151,11 @@ fun Video(
     val ratio = if (state.width > 0) state.width.toFloat() / state.height else 16 / 9f
     Box(
         modifier.clipToBounds().background(Color.Black)
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = 1f; offset = Offset.Zero }) { tap() } }
-            .pointerInput(Unit) {
+            .pointerInput(closer) {
+                detectTapGestures(onDoubleTap = if (closer) ({ scale = 1f; offset = Offset.Zero }) else null) { tap() }
+            }
+            .pointerInput(closer) {
+                if (!closer) return@pointerInput
                 detectTransformGestures { _, pan, zoom, _ ->
                     scale = (scale * zoom).coerceIn(1f, 8f)
                     val (x, y) = size.width * (scale - 1) / 2 to size.height * (scale - 1) / 2
@@ -228,6 +238,44 @@ fun fullScreen(): Boolean {
     return wide
 }
 
+/** Many cameras at once. Only those on the screen send video, and the small one. */
+@Composable
+fun WallScreen(group: String?) {
+    val info = Home.info
+    val wide = fullScreen()
+    val cameras = info.cameras.filter { it.online && (group == null || it.id in info.groups[group].orEmpty()) }
+    val grid = @Composable { modifier: Modifier ->
+        BoxWithConstraints(modifier.fillMaxSize(), Alignment.Center) {
+            // As big as they can be with all of them on the screen, and not smaller than what can be seen.
+            fun size(columns: Int): Dp {
+                val rows = (cameras.size + columns - 1) / columns
+                return minOf(maxWidth / columns, maxHeight / maxOf(rows, 1) * 16 / 9)
+            }
+            val columns = (1..4).maxBy { size(it) }
+            val width = maxOf(size(columns), minOf(maxWidth, 160.dp))
+            val fit = minOf(columns, (maxWidth / width).toInt().coerceAtLeast(1))
+            LazyVerticalGrid(
+                GridCells.Fixed(fit), Modifier.width(width * fit),
+                verticalArrangement = Arrangement.spacedBy(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(cameras, key = { it.id }) { camera ->
+                    Box {
+                        Video(
+                            camera.id, null, main = false, sound = false, Modifier.fillMaxWidth().aspectRatio(16 / 9f), closer = false,
+                            onTap = { Navigation.go(Place.Live(camera.id)) },
+                        )
+                        Text(
+                            camera.name, Modifier.align(Alignment.TopStart).background(Color(0x99000000)).padding(8.dp, 2.dp),
+                            color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (wide) grid(Modifier.background(Color.Black)) else Page(group ?: stringResource(R.string.all_cameras), scroll = false) { grid(Modifier) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveScreen(camera: String) {
@@ -255,7 +303,7 @@ fun LiveScreen(camera: String) {
     DisposableEffect(camera) { onDispose { endSaving() } }
 
     val video = @Composable { modifier: Modifier ->
-        Video(camera, null, best, sound, modifier, { if (it == null) endSaving(); view = it }) { state = it }
+        Video(camera, null, best, sound, modifier, onView = { if (it == null) endSaving(); view = it }) { state = it }
     }
     if (wide) return Box(Modifier.fillMaxSize().background(Color.Black)) {
         video(Modifier.fillMaxSize())

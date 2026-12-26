@@ -73,6 +73,7 @@ fun Theme(content: @Composable () -> Unit) =
 sealed interface Place {
     data object Main : Place
     data class Live(val camera: String) : Place
+    data class Wall(val group: String?) : Place
     data class Recorded(val camera: String, val start: String, val end: String) : Place
     data class Recordings(val camera: String) : Place
     data class CameraSettings(val camera: String) : Place
