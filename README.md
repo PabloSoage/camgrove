@@ -5,8 +5,8 @@
 A light client for Reolink cameras, written in Rust, for Android, Windows and Linux. It is meant for phones that are no
 longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
 
-> **Not yet tried with a real camera.** Everything below is tested, by programs and by hand, against simulated cameras
-> that speak the same protocol. There are no releases yet: it has to be built.
+> **Not yet tried with a real camera**, only with simulated ones that speak the same protocol. In the desktop program,
+> alerts, talking and the connection with the hub are written but not yet tried. There are no releases: it has to be built.
 
 ## What it does
 
