@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use garita_baichuan::mock::{Mock, Model};
 use garita_baichuan::settings::{Kind, Setting, Switch};
-use garita_baichuan::{Camera, Error, Event, Login, Media, Preset, Quality, Recordings, Turn, VideoCodec, cmd};
+use garita_baichuan::{Camera, Error, Event, Field, Login, Media, Preset, Quality, Recordings, Turn, VideoCodec, cmd};
 
 async fn camera(model: Model) -> (Mock, Camera) {
     let mock = Mock::start("127.0.0.1:0", model).await.unwrap();
@@ -213,4 +213,42 @@ async fn what_is_said_is_heard() {
     assert_eq!(camera.replies(0).await.unwrap(), [(5, "Leave it at the door".to_owned())]);
     camera.set_clock("2026-12-26T10:20:30".parse().unwrap()).await.unwrap();
     assert!(mock.asked().last().unwrap().1.contains("<year>2026</year>"));
+}
+
+#[tokio::test]
+async fn what_has_no_page_of_its_own() {
+    let (mock, camera) = camera(Model::default()).await;
+    let value = |f: &[Field], path: &str| f.iter().find(|f| f.path == path).map(|f| f.value.clone());
+    let there = camera.documents(0).await;
+    assert!(there.contains(&"mail_server".into()) && there.contains(&"ports*".into()), "{there:?}");
+    assert!(!there.contains(&"gps".into()));
+    let fields = camera.document(0, "ftp").await.unwrap();
+    assert_eq!(value(&fields, "Ftp/server").as_deref(), Some("10.0.0.5"));
+    let field = |path: &str, value: &str| Field { path: path.into(), value: value.into() };
+    camera.set_document(0, "ftp", &[field("Ftp/server", "ftp & co"), field("Ftp/enable", "1")]).await.unwrap();
+    let fields = camera.document(0, "ftp").await.unwrap();
+    assert_eq!(value(&fields, "Ftp/server").as_deref(), Some("ftp & co"));
+    assert_eq!(value(&fields, "Ftp/port").as_deref(), Some("21"));
+    assert!(camera.set_document(0, "ftp", &[field("Ftp/nothing", "1")]).await.is_err());
+    assert!(camera.set_document(0, "ports", &[]).await.is_err());
+
+    camera.set(0, "rtsp", "1").await.unwrap();
+    let all = camera.settings(0).await.unwrap();
+    let on = |id: &str| all.iter().find(|s| s.id == id).map(|s| s.value.clone());
+    assert_eq!((on("rtsp").as_deref(), on("onvif").as_deref()), (Some("1"), Some("1")));
+    camera.turn(0, Switch::Privacy, true).await.unwrap();
+    assert!(camera.is_on(0, Switch::Privacy).await.unwrap());
+
+    let mut chime = camera.chimes(0).await.unwrap().remove(0);
+    assert_eq!((chime.name.as_str(), chime.volume, chime.sounds.len()), ("Kitchen", 3, 2));
+    (chime.volume, chime.sounds[1].1) = (4, true);
+    camera.set_chime(0, &chime).await.unwrap();
+    let last: Vec<_> = mock.asked().into_iter().rev().take(2).collect();
+    assert!(last[1].1.contains("<volLevel>4</volLevel>") && last[0].1.contains("<type>people</type>"));
+
+    assert_eq!(camera.scenes().await.unwrap(), (None, vec![(0, "Home".into()), (1, "Away".into())]));
+    camera.set_scene(Some(1)).await.unwrap();
+    assert_eq!(camera.scenes().await.unwrap().0, Some(1));
+    camera.set_watch_point(0, true, 90, true).await.unwrap();
+    assert_eq!(camera.watch_point(0).await.unwrap(), (true, 90));
 }

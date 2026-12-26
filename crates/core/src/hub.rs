@@ -12,7 +12,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use crate::store::Phone;
-use crate::wire::{self, Down, Hello, MAX_HELLO, Up, VERSION, Want, Welcome};
+use crate::wire::{self, Down, Hello, MAX_HELLO, VERSION, Want, Welcome};
 use crate::{CameraId, Fleet, News, Problem, Request, Response, tls};
 
 /// The apps say something every two minutes.
@@ -260,11 +260,15 @@ async fn control(
     let reader = async {
         let mut asked = tokio::task::JoinSet::new();
         loop {
-            let (id, request): Up = timeout(SILENCE, wire::receive(&mut read, None)).await??;
+            let (id, request) = timeout(SILENCE, wire::receive_up(&mut read)).await??;
             // Whoever was let in may have been put out since.
             if !fleet.config().phones.iter().any(|p| p.name == who) {
                 return Ok(());
             }
+            let Some(request) = request else {
+                drop(answers.send(Down::Answer(id, Response::Problem(Problem::Version))).await);
+                continue;
+            };
             while asked.len() >= AT_ONCE {
                 asked.join_next().await;
             }

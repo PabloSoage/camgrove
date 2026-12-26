@@ -59,6 +59,20 @@ pub(crate) async fn send<W: AsyncWrite + Unpin>(to: &mut W, message: &impl Seria
 }
 
 pub(crate) async fn receive<T: DeserializeOwned>(from: &mut (impl AsyncRead + Unpin), max: Option<usize>) -> Result<T> {
+    postcard::from_bytes(&bytes(from, max).await?).map_err(Error::other)
+}
+
+/// The next [`Up`]. The request is nothing if it is of a newer app and this hub does not know it.
+pub(crate) async fn receive_up(from: &mut (impl AsyncRead + Unpin)) -> Result<(u32, Option<Request>)> {
+    read_up(&bytes(from, None).await?)
+}
+
+fn read_up(data: &[u8]) -> Result<(u32, Option<Request>)> {
+    let (id, request) = postcard::take_from_bytes(data).map_err(Error::other)?;
+    Ok((id, postcard::from_bytes(request).ok()))
+}
+
+async fn bytes(from: &mut (impl AsyncRead + Unpin), max: Option<usize>) -> Result<Vec<u8>> {
     let len = from.read_u32_le().await? as usize;
     if len > max.unwrap_or(MAX) {
         return Err(ErrorKind::InvalidData.into());
@@ -69,5 +83,20 @@ pub(crate) async fn receive<T: DeserializeOwned>(from: &mut (impl AsyncRead + Un
     if data.len() < len {
         return Err(ErrorKind::UnexpectedEof.into());
     }
-    postcard::from_bytes(&data).map_err(Error::other)
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_of_a_newer_app_is_known_as_such() {
+        let up: Up = (300, Request::Ping);
+        let known = read_up(&postcard::to_allocvec(&up).unwrap()).unwrap();
+        assert!(matches!(known, (300, Some(Request::Ping))));
+        let newer = postcard::to_allocvec(&(301u32, 9999u32)).unwrap();
+        assert!(matches!(read_up(&newer).unwrap(), (301, None)));
+        assert!(read_up(&[]).is_err());
+    }
 }

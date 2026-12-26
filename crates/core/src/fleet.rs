@@ -281,6 +281,41 @@ impl Fleet {
                 self.configure(|c| drop(c.left_out.insert(action, cameras)))?;
                 Response::Ok
             }
+            Request::Documents(id) => Response::Names(self.camera(&id).await?.documents(id.channel).await),
+            Request::Document(id, name) => Response::Fields(self.camera(&id).await?.document(id.channel, &name).await?),
+            Request::SetDocument(id, name, fields) => {
+                self.camera(&id).await?.set_document(id.channel, &name, &fields).await?;
+                Response::Ok
+            }
+            Request::Chimes(id) => Response::Chimes(self.camera(&id).await?.chimes(id.channel).await?),
+            Request::SetChime(id, chime) => {
+                self.camera(&id).await?.set_chime(id.channel, &chime).await?;
+                Response::Ok
+            }
+            Request::Ring(id, chime, tune) => {
+                self.camera(&id).await?.ring(id.channel, chime, tune).await?;
+                Response::Ok
+            }
+            Request::SilenceChime(id, chime, seconds) => {
+                self.camera(&id).await?.silence_chime(id.channel, chime, seconds).await?;
+                Response::Ok
+            }
+            Request::Scenes(device) => {
+                let (now, all) = self.camera(&CameraId { device, channel: 0 }).await?.scenes().await?;
+                Response::Scenes(now, all)
+            }
+            Request::SetScene(device, scene) => {
+                self.camera(&CameraId { device, channel: 0 }).await?.set_scene(scene).await?;
+                Response::Ok
+            }
+            Request::WatchPoint(id) => {
+                let (on, seconds) = self.camera(&id).await?.watch_point(id.channel).await?;
+                Response::WatchPoint(on, seconds)
+            }
+            Request::SetWatchPoint { camera, on, seconds, here } => {
+                self.camera(&camera).await?.set_watch_point(camera.channel, on, seconds, here).await?;
+                Response::Ok
+            }
             Request::Discover => Response::Found(discover().await),
             Request::Ping => Response::Ok,
             // The hub answers these.
@@ -387,7 +422,7 @@ impl Fleet {
     async fn switches(&self, to: &Target) -> Result<BTreeMap<CameraId, BTreeMap<Action, bool>>, Problem> {
         let read = |camera: Camera, channel| async move {
             let mut on = BTreeMap::new();
-            for action in [Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording] {
+            for action in [Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording, Action::Privacy] {
                 let switch = action.switch().unwrap_or(Switch::Email);
                 if let Ok(is) = camera.is_on(channel, switch).await {
                     on.insert(action, is);

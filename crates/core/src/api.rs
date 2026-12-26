@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use garita_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
-use garita_baichuan::{Error, Login, Preset, Quality, Recordings, Turn};
+use garita_baichuan::{Chime, Error, Field, Login, Preset, Quality, Recordings, Turn};
 use serde::{Deserialize, Serialize};
 
 /// One camera: the device it is in, and its channel there. It is written `device/channel`.
@@ -133,6 +133,8 @@ pub enum Action {
     Push,
     /// Record.
     Recording,
+    /// Neither look nor listen: for when one is at home.
+    Privacy,
 }
 
 impl Action {
@@ -143,6 +145,7 @@ impl Action {
             Self::Email => Some(Switch::Email),
             Self::Push => Some(Switch::Push),
             Self::Recording => Some(Switch::Recording),
+            Self::Privacy => Some(Switch::Privacy),
             Self::Siren | Self::Spotlight => None,
         }
     }
@@ -238,6 +241,37 @@ pub enum Request {
     Unpair(String),
     /// Nothing: to know that the connection lives.
     Ping,
+    /// The documents of settings that a camera has. Answers [`Response::Names`].
+    Documents(CameraId),
+    /// Every value of one of them. Answers [`Response::Fields`].
+    Document(CameraId, String),
+    /// Changes some of its values.
+    SetDocument(CameraId, String, Vec<Field>),
+    /// The chimes of a doorbell. Answers [`Response::Chimes`].
+    Chimes(CameraId),
+    /// Leaves a chime like this.
+    SetChime(CameraId, Chime),
+    /// Makes a chime sound with a tune.
+    Ring(CameraId, u32, i32),
+    /// Silences a chime for some seconds.
+    SilenceChime(CameraId, u32, u32),
+    /// The scenes of a hub of the maker. Answers [`Response::Scenes`].
+    Scenes(String),
+    /// Puts a scene of a device, or none.
+    SetScene(String, Option<u32>),
+    /// Whether a camera that moves goes back by itself, and when. Answers [`Response::WatchPoint`].
+    WatchPoint(CameraId),
+    /// Changes that.
+    SetWatchPoint {
+        /// Which camera.
+        camera: CameraId,
+        /// Whether it goes back.
+        on: bool,
+        /// After how many seconds.
+        seconds: u32,
+        /// To where it looks now. If not, to the point it had.
+        here: bool,
+    },
 }
 
 /// The answer to a [`Request`].
@@ -282,6 +316,16 @@ pub enum Response {
     Link(String),
     /// Names of phones.
     Phones(Vec<String>),
+    /// Names of documents. Those that end in `*` can only be read.
+    Names(Vec<String>),
+    /// The values of a document.
+    Fields(Vec<Field>),
+    /// The chimes.
+    Chimes(Vec<Chime>),
+    /// The scene that is on, and all of them.
+    Scenes(Option<u32>, Vec<(u32, String)>),
+    /// Whether it goes back by itself, and after how many seconds.
+    WatchPoint(bool, u32),
 }
 
 /// The cameras and the groups.

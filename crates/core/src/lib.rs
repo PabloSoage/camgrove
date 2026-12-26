@@ -18,7 +18,9 @@ pub use discover::discover;
 pub use fleet::Fleet;
 pub use garita_baichuan as baichuan;
 pub use garita_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
-pub use garita_baichuan::{Login, Media, Moment, Preset, Quality, Recordings, Turn, VideoCodec, decode_adpcm};
+pub use garita_baichuan::{
+    Chime, Field, Login, Media, Moment, Preset, Quality, Recordings, Turn, VideoCodec, decode_adpcm,
+};
 pub use hub::{Hub, Pairing};
 pub use meter::{Measured, Meter};
 pub use mp4::Mp4;

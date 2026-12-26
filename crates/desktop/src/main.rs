@@ -1,6 +1,7 @@
 //! The cameras in a window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod advanced;
 mod app;
 mod decode;
 mod keep;

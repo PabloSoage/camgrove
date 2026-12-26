@@ -37,6 +37,8 @@ import io.github.pablosoage.garita.ui.AddCameraScreen
 import io.github.pablosoage.garita.ui.AlertModesScreen
 import io.github.pablosoage.garita.ui.AlertsTab
 import io.github.pablosoage.garita.ui.CameraSettingsScreen
+import io.github.pablosoage.garita.ui.DocumentScreen
+import io.github.pablosoage.garita.ui.DocumentsScreen
 import io.github.pablosoage.garita.ui.Confirm
 import io.github.pablosoage.garita.ui.GroupScreen
 import io.github.pablosoage.garita.ui.GuardScreen
@@ -129,6 +131,8 @@ private fun Screens() {
             is Place.Recorded -> RecordedScreen(here.camera, here.start, here.end)
             is Place.Recordings -> RecordingsScreen(here.camera)
             is Place.CameraSettings -> CameraSettingsScreen(here.camera)
+            is Place.Documents -> DocumentsScreen(here.camera)
+            is Place.Document -> DocumentScreen(here.camera, here.name, here.canWrite)
             Place.AddCamera -> AddCameraScreen()
             is Place.Groups -> GroupScreen(here.name)
             is Place.Mode -> ModeScreen(here.name)

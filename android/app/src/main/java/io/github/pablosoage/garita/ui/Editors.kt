@@ -209,6 +209,7 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     settings.orEmpty().groupBy { it.section }.forEach { (section, all) ->
         Section(stringResource(Names.section(section))) { all.forEach { s -> SettingLine(s) { set(s, it) } } }
     }
+    Extras(camera, here.device)
     Health(camera)
     var asked by remember { mutableStateOf<Pair<Int, () -> Unit>?>(null) }
     fun maintain(what: String) = Home.scope.launch {
@@ -216,6 +217,7 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
         context.say(problem?.let { Names.problem(it) } ?: R.string.done)
     }
     Section(device?.let { "${it.model} · ${it.firmware}" }) {
+        Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) })
         Line(stringResource(R.string.set_clock), onClick = { maintain("set_clock") })
         Line(stringResource(R.string.reboot), onClick = { asked = R.string.reboot to { maintain("reboot") } })
         Line(stringResource(R.string.update_camera), onClick = { asked = R.string.update_camera to { maintain("update") } })
@@ -236,14 +238,7 @@ private fun SettingLine(s: Setting, change: (String) -> Unit) {
     val name = stringResource(Names.setting(s.id))
     when (s.kind) {
         "on_off" -> SwitchLine(name, s.value == "1") { change(if (it) "1" else "0") }
-        "range" -> {
-            var at by remember(s.value) { mutableFloatStateOf(s.value.toFloatOrNull() ?: 0f) }
-            Line(name) { Text("${at.toInt()}") }
-            Slider(
-                at, { at = it }, Modifier.padding(horizontal = 16.dp),
-                valueRange = s.range.first.toFloat()..s.range.last.toFloat(), onValueChangeFinished = { change("${at.toInt()}") },
-            )
-        }
+        "range" -> RangeLine(name, s.value.toIntOrNull() ?: 0, s.range) { change("$it") }
         "choice" -> Choice(name, s.choices.map { it to (Names.choice(it)?.let { c -> stringResource(c) } ?: it) }, s.value, change)
         else -> {
             var editing by remember { mutableStateOf(false) }
@@ -251,6 +246,17 @@ private fun SettingLine(s: Setting, change: (String) -> Unit) {
             if (editing) AskText(name, s.value, { editing = false }, change)
         }
     }
+}
+
+/** A number that is sent when the finger leaves it. */
+@Composable
+fun RangeLine(name: String, now: Int, range: IntRange, change: (Int) -> Unit) {
+    var at by remember(now) { mutableFloatStateOf(now.toFloat()) }
+    Line(name) { Text("${at.toInt()}") }
+    Slider(
+        at, { at = it }, Modifier.padding(horizontal = 16.dp),
+        valueRange = range.first.toFloat()..range.last.toFloat(), onValueChangeFinished = { change(at.toInt()) },
+    )
 }
 
 @Composable

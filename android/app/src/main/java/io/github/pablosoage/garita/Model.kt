@@ -59,9 +59,10 @@ object Actions {
     const val SIREN_ON_ALARM = "siren_on_alarm"
     const val RECORDING = "recording"
     const val PUSH = "push"
+    const val PRIVACY = "privacy"
 
     /** Those that stay on or off. */
-    val SWITCHES = listOf(EMAIL, SIREN_ON_ALARM, RECORDING, PUSH)
+    val SWITCHES = listOf(EMAIL, SIREN_ON_ALARM, RECORDING, PUSH, PRIVACY)
 }
 
 data class Device(

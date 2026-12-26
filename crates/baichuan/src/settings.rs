@@ -20,11 +20,13 @@ pub enum Switch {
     Push,
     /// Record in the card or the disk.
     Recording,
+    /// Neither look nor listen, nor record.
+    Privacy,
 }
 
 impl Switch {
     /// All of them.
-    pub const ALL: [Self; 4] = [Self::SirenOnAlarm, Self::Email, Self::Push, Self::Recording];
+    pub const ALL: [Self; 5] = [Self::SirenOnAlarm, Self::Email, Self::Push, Self::Recording, Self::Privacy];
 
     fn commands(self) -> (u32, u32) {
         match self {
@@ -32,6 +34,7 @@ impl Switch {
             Self::Email => (cmd::EMAIL, cmd::SET_EMAIL),
             Self::Push => (cmd::PUSH, cmd::SET_PUSH),
             Self::Recording => (cmd::RECORDING, cmd::SET_RECORDING),
+            Self::Privacy => (cmd::PRIVACY, cmd::SET_PRIVACY),
         }
     }
 }
@@ -78,11 +81,20 @@ impl Camera {
     /// Whether a setting is on.
     pub async fn is_on(&self, channel: u8, what: Switch) -> Result<bool, Error> {
         let document = self.ask(what.commands().0, Some(channel), "").await?;
-        document.number::<u8>("enable").map(|e| e != 0).ok_or(Error::Unsupported)
+        let name = if what == Switch::Privacy { "sleep" } else { "enable" };
+        document.number::<u8>(name).map(|e| e != 0).ok_or(Error::Unsupported)
     }
 
     /// Puts a setting on or off.
     pub async fn turn(&self, channel: u8, what: Switch, on: bool) -> Result<(), Error> {
+        if what == Switch::Privacy {
+            // This one is an order, not a document.
+            if self.is_on(channel, what).await? == on {
+                return Ok(());
+            }
+            let inside = format!("<operate>2</operate>\n<sleep>{}</sleep>", u8::from(on));
+            return self.ask(cmd::SET_PRIVACY, Some(channel), &xml::body("sleepState", &inside)).await.map(drop);
+        }
         self.change(what.commands(), channel, |d| d.set("enable", u8::from(on))).await
     }
 
@@ -207,8 +219,13 @@ const KNOWN: &[Known] = known! {
         "infrared_brightness": 208, 209, "IRLedBrightness", Range(0, 100);
         "status_led": 208, 209, "lightState", Words("open", "close");
         "bell_led": 208, 209, "doorbellLightState", Choice(&["auto", "open", "close", "keepOff"]);
+        "spotlight_mode": 289, 290, "alarmMode", Choice(&["0", "1", "2", "3", "4", "5"]);
         "spotlight_brightness": 289, 290, "brightness_cur", Range(1, 100);
         "spotlight_alarm_seconds": 289, 290, "duration", Range(1, 600);
+        "spotlight_alarm": 289, 290, "alarmLightEnabledSL", OnOff;
+        "spotlight_alarm_mode": 289, 290, "alarmLightModeSL", Choice(&["keepOn", "flicker"]);
+        "spotlight_alarm_brightness": 289, 290, "brightnessAlarmSL", Range(1, 100);
+        "spotlight_warmth": 289, 290, "newColorTemperature", Range(0, 100);
     }
     "sound" {
         "record_sound": 56, 57, "mainStream/audio", OnOff;
@@ -234,6 +251,22 @@ const KNOWN: &[Known] = known! {
         "recording_after_seconds": 54, 55, "recordDelayTime", Range(8, 120);
         "recording_file_minutes": 54, 55, "packageTime", Range(5, 60);
         "overwrite": 54, 55, "cycle", OnOff;
+        "pre_recording": 594, 595, "enable", OnOff;
+        "pre_recording_seconds": 594, 595, "preTime", Range(2, 10);
+        "pre_recording_battery": 594, 595, "value", Range(0, 100);
+        "ftp": 70, 71, "enable", OnOff;
+    }
+    "battery" {
+        "battery_mode": 626, 627, "batteryModeStr", Choice(&[
+            "balancedMoniteringMode", "optimizedMoniteringMode", "AIDelayMode", "preRecordMode", "lowFpsRecordMode", "diyMode",
+        ]);
+    }
+    "access" {
+        "rtsp": 37, 36, "RtspPort/enable", OnOff;
+        "onvif": 37, 36, "OnvifPort/enable", OnOff;
+        "rtmp": 37, 36, "RtmpPort/enable", OnOff;
+        "http": 37, 36, "HttpPort/enable", OnOff;
+        "https": 37, 36, "HttpsPort/enable", OnOff;
     }
 };
 
@@ -256,6 +289,11 @@ fn all_known() -> impl Iterator<Item = Known> {
 }
 
 impl Known {
+    /// The ports are of the whole device.
+    fn channel(&self, channel: u8) -> Option<u8> {
+        (self.commands.0 != cmd::PORTS).then_some(channel)
+    }
+
     fn question(&self, channel: u8) -> String {
         self.ai.map_or_else(String::new, |ai| {
             xml::body("AiDetectCfg", &format!("<chn>{channel}</chn>\n<type>{ai}</type>"))
@@ -317,7 +355,7 @@ impl Camera {
         for known in all_known() {
             let which = (known.commands.0, known.ai);
             if let Entry::Vacant(place) = read.entry(which) {
-                let document = match self.ask(which.0, Some(channel), &known.question(channel)).await {
+                let document = match self.ask(which.0, known.channel(channel), &known.question(channel)).await {
                     Ok(d) => Some(d),
                     Err(e @ (Error::Connection(_) | Error::Timeout)) if self.is_closed() => return Err(e),
                     Err(_) => None,
@@ -333,11 +371,17 @@ impl Camera {
     pub async fn set(&self, channel: u8, id: &str, value: &str) -> Result<(), Error> {
         let known = all_known().find(|k| k.id == id).ok_or(Error::Unsupported)?;
         let (get, set) = known.commands;
-        let mut document = self.ask(get, Some(channel), &known.question(channel)).await?;
+        let of = known.channel(channel);
+        let mut document = self.ask(get, of, &known.question(channel)).await?;
         if !known.write(&mut document, value) {
             return Err(Error::Unsupported);
         }
-        self.ask(set, Some(channel), &document.document()).await.map(drop)
+        let whole = match (set, known.path.split_once('/')) {
+            // Only what changes, so that no other port moves.
+            (cmd::SET_PORTS, Some((port, name))) => xml::body(port, &format!("<{name}>{value}</{name}>")),
+            _ => document.document(),
+        };
+        self.ask(set, of, &whole).await.map(drop)
     }
 
     /// The qualities that each stream can have: main and sub.

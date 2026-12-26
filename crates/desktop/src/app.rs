@@ -13,6 +13,7 @@ use garita_core::{
 };
 use tokio::runtime::Runtime;
 
+use crate::advanced::{self, Extras};
 use crate::live::{Source, View};
 use crate::paint::{self, Canvas};
 use crate::rules::Rules;
@@ -45,6 +46,8 @@ struct About {
     health: Option<Health>,
     presets: Vec<garita_core::Preset>,
     replies: Vec<(u32, String)>,
+    extras: Extras,
+    looking: bool,
 }
 
 struct Calendar {
@@ -121,6 +124,7 @@ pub fn action_text(a: Action) -> &'static str {
         Action::SirenOnAlarm => t("action_siren_on_alarm"),
         Action::Recording => t("action_recording"),
         Action::Push => t("action_push"),
+        Action::Privacy => t("action_privacy"),
     }
 }
 
@@ -357,6 +361,21 @@ impl App {
                 });
             }
             Page::Camera(_) => {
+                let id = c.clone();
+                self.ask(Request::Chimes(c.clone()), move |app, r| match r {
+                    Response::Chimes(x) if still(app, &id) => app.about.extras.chimes = x,
+                    _ => {}
+                });
+                let id = c.clone();
+                self.ask(Request::WatchPoint(c.clone()), move |app, r| match r {
+                    Response::WatchPoint(on, s) if still(app, &id) => app.about.extras.watch = Some((on, s)),
+                    _ => {}
+                });
+                let id = c.clone();
+                self.ask(Request::Scenes(c.device.clone()), move |app, r| match r {
+                    Response::Scenes(now, all) if still(app, &id) => app.about.extras.scenes = Some((now, all)),
+                    _ => {}
+                });
                 let id = c.clone();
                 self.ask(Request::Settings(c.clone()), move |app, r| {
                     app.heard(&r);
@@ -774,11 +793,10 @@ impl App {
             let mut day = self.calendar.day;
             for d in 1..=first.days_in_month() {
                 let there = self.calendar.days.contains(&(d as u8));
-                ui.add_enabled_ui(there || d == day, |ui| {
-                    ui.add(egui::Button::selectable(d == day, d.to_string()).min_size(Vec2::splat(30.0)))
-                        .clicked()
-                        .then(|| day = d)
-                });
+                let button = egui::Button::selectable(d == day, d.to_string()).min_size(Vec2::splat(30.0));
+                if ui.add_enabled(there || d == day, button).clicked() {
+                    day = d;
+                }
             }
             if day != self.calendar.day {
                 self.calendar.day = day;
@@ -1038,6 +1056,7 @@ impl App {
     fn camera(&mut self, ui: &mut Ui, id: &CameraId) {
         self.see(&[]);
         let mut orders = Vec::new();
+        let mut more = advanced::Orders::default();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.heading(self.name(id));
             for (action, on) in self.switches.get(id).cloned().unwrap_or_default() {
@@ -1076,6 +1095,9 @@ impl App {
                     orders.push(Request::Set(id.clone(), s.id.clone(), s.value.clone()));
                 }
             }
+            advanced::extras(ui, id, &mut self.about.extras, &mut more);
+            ui.separator();
+            advanced::documents(ui, id, &mut self.about.extras, &mut more);
             ui.separator();
             if let Some(h) = &self.about.health {
                 let disk = h.disk.map(|(all, free)| format!("{} / {} GB", free / 1000, all / 1000));
@@ -1112,8 +1134,32 @@ impl App {
                 }
             });
         });
+        orders.append(&mut more.requests);
         for request in orders {
             self.order(request);
+        }
+        let still = |app: &Self, c: &CameraId| matches!(&app.page, Page::Camera(x) if x == c);
+        // Only once.
+        if more.look && !std::mem::replace(&mut self.about.looking, true) {
+            let c = id.clone();
+            self.ask(Request::Documents(id.clone()), move |app, r| {
+                app.heard(&r);
+                if still(app, &c) {
+                    app.about.extras.documents = Some(if let Response::Names(n) = r { n } else { Vec::new() });
+                }
+            });
+        }
+        if let Some(name) = more.open {
+            let c = id.clone();
+            self.ask(Request::Document(id.clone(), name.trim_end_matches('*').to_owned()), move |app, r| {
+                app.heard(&r);
+                if let Response::Fields(fields) = r
+                    && still(app, &c)
+                {
+                    app.about.extras.before.clone_from(&fields);
+                    app.about.extras.open = Some((name, fields));
+                }
+            });
         }
     }
 

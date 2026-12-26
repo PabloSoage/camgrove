@@ -8,6 +8,7 @@ mod adpcm;
 mod client;
 pub mod cmd;
 pub mod crypt;
+mod documents;
 pub mod frame;
 pub mod media;
 #[cfg(feature = "mock")]
@@ -20,6 +21,7 @@ pub mod xml;
 
 pub use adpcm::decode_adpcm;
 pub use client::{Camera, Device, Event, Live, Login, Quality};
+pub use documents::{Chime, Field};
 pub use media::{Media, VideoCodec};
 pub use ptz::{Preset, Turn};
 pub use recordings::{Moment, Recordings};

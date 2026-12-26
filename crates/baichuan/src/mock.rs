@@ -11,6 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::crypt::{self, SessionKey, md5_31};
+use crate::documents::DOCUMENTS;
 use crate::frame::{self, CLASS_MODERN, Header};
 use crate::media::{self, VideoCodec};
 use crate::xml::{self, Element};
@@ -216,10 +217,44 @@ impl State {
         let ((w, h), fps) = (self.model.size, self.model.fps);
         let codec = u8::from(self.model.codec == VideoCodec::H265);
         Some(match get {
-            cmd::EMAIL => on_off("EmailTask"),
+            cmd::EMAIL => {
+                let always = "1".repeat(7 * 24);
+                xml::body(
+                    "EmailTask",
+                    &format!(
+                        "<channelId>{channel}</channelId><enable>0</enable><typeScheduleList><typeSchedule><type>MD</type>\
+                         <valueTable>{always}</valueTable></typeSchedule></typeScheduleList>"
+                    ),
+                )
+            }
+            42 => xml::body(
+                "Email",
+                "<smtpServer>smtp.example.com</smtpServer><smtpPort>465</smtpPort><userName>me@example.com</userName>\
+                 <password>secret</password><address1>me@example.com</address1><ssl>1</ssl><interval>30</interval>",
+            ),
             cmd::PUSH => on_off("PushTask"),
             cmd::SIREN_ON_ALARM => on_off("AudioTask"),
             cmd::RECORDING => on_off("Record"),
+            cmd::PRIVACY => xml::body("sleepState", "<sleep>0</sleep>"),
+            cmd::PORTS => xml::body("RtspPort", "<rtspPort>554</rtspPort><enable>0</enable>")
+                .replace("</body>", "<OnvifPort><onvifPort>8000</onvifPort><enable>1</enable></OnvifPort></body>"),
+            70 => xml::body("Ftp", "<server>10.0.0.5</server><port>21</port><enable>0</enable>"),
+            289 => xml::body(
+                "FloodlightTask",
+                "<alarmMode>1</alarmMode><enable>1</enable><brightness_cur>80</brightness_cur><duration>60</duration>",
+            ),
+            cmd::WATCH_POINT => xml::body("PtzGuard", "<benable>0</benable><bvalid>1</bvalid><timeout>60</timeout>"),
+            cmd::CHIMES => xml::body(
+                "dingdongList",
+                "<dingdongDeviceInfo><id>7</id><name>Kitchen</name><netstate>1</netstate></dingdongDeviceInfo>",
+            ),
+            cmd::CHIME_SOUNDS => xml::body(
+                "dingdongCfg",
+                "<deviceCfg><id>7</id><alarminCfg><type>visitor</type><valid>1</valid><musicId>1</musicId></alarminCfg>\
+                 <alarminCfg><type>people</type><valid>0</valid><musicId>2</musicId></alarminCfg></deviceCfg>",
+            ),
+            cmd::SCENES => xml::body("sceneListID", "<id>0</id><id>1</id>"),
+            cmd::SCENE_NOW => xml::body("sceneModeCfg", "<enable>0</enable><curSceneId>0</curSceneId>"),
             cmd::OSD => {
                 let name = match self.model.channels {
                     1 => self.model.name.clone(),
@@ -253,7 +288,14 @@ impl State {
             .replace("</body>", "<InputAdvanceCfg><DayNight><mode>auto</mode></DayNight></InputAdvanceCfg></body>"),
             208 => xml::body("LedState", "<channelId>0</channelId><state>auto</state><lightState>open</lightState>"),
             264 => xml::body("AudioCfg", "<channelId>0</channelId><volume>80</volume>"),
-            46 => xml::body("MD", "<sensInfoNew><sensitivityDefault>30</sensitivityDefault></sensInfoNew>"),
+            46 => xml::body(
+                "MD",
+                &format!(
+                    "<sensInfoNew><sensitivityDefault>30</sensitivityDefault></sensInfoNew><scope><columns>80</columns>\
+                     <rows>45</rows><valueTable>{}</valueTable></scope>",
+                    "1".repeat(80 * 45)
+                ),
+            ),
             342 => xml::body(
                 "AiDetectCfg",
                 "<chn>0</chn><type>people</type><sensitivity>60</sensitivity><stayTime>0</stayTime>",
@@ -431,7 +473,40 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
                         cmd::SET_ENCODING => Some(cmd::ENCODING),
                         cmd::SET_TIME => Some(cmd::TIME),
                         cmd::SIREN | cmd::SPOTLIGHT | cmd::PTZ | cmd::PTZ_PRESET | cmd::SET_ZOOM => None,
-                        cmd::REBOOT | cmd::REPLY | cmd::UPDATE => None,
+                        cmd::REBOOT | cmd::REPLY | cmd::UPDATE | cmd::SILENCE_CHIME => None,
+                        cmd::SET_CHIME_SOUNDS => None,
+                        cmd::SET_WATCH_POINT => Some(cmd::WATCH_POINT),
+                        cmd::SET_PRIVACY => Some(cmd::PRIVACY),
+                        cmd::SET_SCENE => Some(cmd::SCENE_NOW),
+                        cmd::CHIME if !body.contains("getParam") => None,
+                        cmd::CHIME => {
+                            let inside = "<name>Kitchen</name><volLevel>3</volLevel><ledState>1</ledState>";
+                            let body = sealed(&xml::body("dingdongDeviceOpt", inside));
+                            write.write_all(&packet(cmd, id, 200, &[], &body)).await?;
+                            continue;
+                        }
+                        cmd::SCENE => {
+                            let scene: u32 = Element::parse(&body)?.number("id").unwrap_or(0);
+                            let name = ["Home", "Away"][scene as usize % 2];
+                            let body =
+                                xml::body("sceneCfg", &format!("<id>{scene}</id><valid>1</valid><name>{name}</name>"));
+                            write.write_all(&packet(cmd, id, 200, &[], &sealed(&body))).await?;
+                            continue;
+                        }
+                        cmd::SET_PORTS => {
+                            // It comes with only one port, and the others stay.
+                            let mut ports = Element::parse(&state.setting(cmd::PORTS, channel).unwrap_or_default())?;
+                            for new in Element::parse(&body)?.children {
+                                if let Some(port) = ports.find_mut(&new.name) {
+                                    port.set("enable", new.get("enable").unwrap_or("0"));
+                                }
+                            }
+                            state.settings.lock().unwrap().insert((cmd::PORTS, channel), ports.document());
+                            None
+                        }
+                        _ if DOCUMENTS.iter().any(|d| d.set == Some(cmd)) => {
+                            DOCUMENTS.iter().find(|d| d.set == Some(cmd)).map(|d| d.get)
+                        }
                         _ => {
                             let (status, body) = match state.setting(cmd, channel) {
                                 Some(s) => (200, sealed(&s)),
