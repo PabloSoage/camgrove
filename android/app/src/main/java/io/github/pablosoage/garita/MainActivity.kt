@@ -28,6 +28,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -118,10 +119,12 @@ class MainActivity : ComponentActivity() {
 private fun Screens() {
     BackHandler(Navigation.stack.size > 1) { Navigation.back() }
     val here = Navigation.here
+    val kept = rememberSaveableStateHolder()
     // What a screen remembers does not go to the next one.
     key(here) {
         when (here) {
-            Place.Main -> Tabs()
+            // Except in the first one: whoever comes back finds it as it was.
+            Place.Main -> kept.SaveableStateProvider("main") { Tabs() }
             is Place.Live -> LiveScreen(here.camera)
             is Place.Recorded -> RecordedScreen(here.camera, here.start, here.end)
             is Place.Recordings -> RecordingsScreen(here.camera)
@@ -142,6 +145,7 @@ private fun Tabs() {
     BackHandler(tab != 0) { tab = 0 }
     val context = LocalContext.current
     val cameras = Home.info.cameras.size
+    val kept = rememberSaveableStateHolder()
     LaunchedEffect(cameras) { AlertService.update(context) }
     Scaffold(
         bottomBar = {
@@ -157,10 +161,12 @@ private fun Tabs() {
         },
     ) { padding ->
         Box(Modifier.padding(padding)) {
-            when (tab) {
-                0 -> HomeTab()
-                1 -> AlertsTab()
-                else -> SettingsTab()
+            kept.SaveableStateProvider(tab) {
+                when (tab) {
+                    0 -> HomeTab()
+                    1 -> AlertsTab()
+                    else -> SettingsTab()
+                }
             }
         }
     }

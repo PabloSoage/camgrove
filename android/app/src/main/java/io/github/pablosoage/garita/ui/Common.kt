@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -129,7 +131,8 @@ fun Page(title: String, scroll: Boolean = true, content: @Composable ColumnScope
         )
     },
 ) { padding ->
-    val base = Modifier.fillMaxSize().padding(padding)
+    // What is below the keyboard can be reached.
+    val base = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
     Column(
         (if (scroll) base.verticalScroll(rememberScrollState()) else base).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

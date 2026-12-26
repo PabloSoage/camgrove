@@ -211,7 +211,7 @@ fun RecordedScreen(camera: String, start: String, end: String) {
         video(Modifier.fillMaxWidth().aspectRatio(16 / 9f).clip(RoundedCornerShape(14.dp)))
         val shown = dragging?.toLong() ?: at
         Text(
-            first.plusNanos(shown * 1_000_000).format(TIME) + "  ·  " + realQuality(state),
+            listOf(first.plusNanos(shown * 1_000_000).format(TIME), realQuality(state)).filter { it.isNotBlank() }.joinToString("  ·  "),
             Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
         Slider(

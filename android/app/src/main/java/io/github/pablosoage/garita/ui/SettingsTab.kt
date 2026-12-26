@@ -111,7 +111,13 @@ fun SettingsTab() = Column(
     Section(stringResource(R.string.guards)) {
         info.guards.forEach { g ->
             SwitchLine(g.name, g.on, icon = Icons.Rounded.Shield) { on -> Home.tell(request("set_guard", g.copy(on = on).json())) }
-            Line(stringResource(R.string.change), onClick = { Navigation.go(Place.Guard(g.name)) })
+            val hours = g.hours?.let { (from, to) -> " · %02d:%02d – %02d:%02d".format(from / 60, from % 60, to / 60, to % 60) }.orEmpty()
+            Line(
+                stringResource(R.string.change),
+                detail = g.seen.map { stringResource(Names.seen(it)) }.joinToString() + hours + " → " +
+                    g.actions.map { stringResource(Names.action(it)) }.joinToString(),
+                onClick = { Navigation.go(Place.Guard(g.name)) },
+            )
         }
         Line(
             stringResource(R.string.new_guard), detail = stringResource(R.string.guards_detail), icon = Icons.Rounded.Add,

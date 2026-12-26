@@ -133,7 +133,7 @@ object Alerts {
             builder.setCategory(Notification.CATEGORY_CALL).setFullScreenIntent(screen, true).setOngoing(true)
                 .setTimeoutAfter(RING_MS).setDeleteIntent(dismiss)
             if (Build.VERSION.SDK_INT >= 31) {
-                val who = Person.Builder().setName("$title · $text").setImportant(true)
+                val who = Person.Builder().setName(title).setImportant(true)
                 photo?.let { who.setIcon(Icon.createWithBitmap(square(it))) }
                 builder.setStyle(Notification.CallStyle.forIncomingCall(who.build(), dismiss, view))
             } else {
