@@ -109,6 +109,7 @@
     <string name="guard_hours">At these hours</string>
     <string name="guard_then">Turn on</string>
     <string name="guard_phone">Guards work while this phone is connected to the cameras. With a hub they always do.</string>
+    <string name="guard_computer" tools:ignore="UnusedResources">Guards work while this program is open. With a hub they always do.</string>
     <string name="guard_hub">The hub takes care of it, also with this phone turned off.</string>
     <string name="always">Always</string>
     <string name="from">From</string>

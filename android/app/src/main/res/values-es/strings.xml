@@ -107,6 +107,7 @@
     <string name="guard_hours">En este horario</string>
     <string name="guard_then">Activar</string>
     <string name="guard_phone">Los vigilantes funcionan mientras este teléfono esté conectado a las cámaras. Con una central, siempre.</string>
+    <string name="guard_computer">Los vigilantes funcionan mientras este programa esté abierto. Con una central, siempre.</string>
     <string name="guard_hub">Se encarga la central, también con este teléfono apagado.</string>
     <string name="always">Siempre</string>
     <string name="from">Desde</string>

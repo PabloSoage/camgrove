@@ -29,7 +29,9 @@ $root = "$repo\target\vcpkg"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $env:FFMPEG_DIR = "$root\$triplet"
 
-$what, $rest = $args
+# A list also when there is only one: otherwise it would be given letter by letter.
+$what = $args[0]
+$rest = @($args | Select-Object -Skip 1)
 switch ($what) {
     'clippy' { cargo clippy -p garita-desktop --all-targets @rest -- -D warnings }
     'test' { cargo test -p garita-desktop @rest }

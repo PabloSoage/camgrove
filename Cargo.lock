@@ -1241,6 +1241,7 @@ dependencies = [
  "aws-lc-rs",
  "cpal",
  "eframe",
+ "egui",
  "egui_glow",
  "ffmpeg-sys-next",
  "garita-core",

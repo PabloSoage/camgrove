@@ -15,11 +15,12 @@ use tokio::runtime::Runtime;
 
 use crate::live::{Source, View};
 use crate::paint::{self, Canvas};
+use crate::rules::Rules;
 use crate::text::{t, with, word};
 use crate::{keep, sound};
 
 const RED: Color32 = Color32::from_rgb(0xb3, 0x26, 0x1e);
-const SWITCHES: [Action; 3] = [Action::Email, Action::SirenOnAlarm, Action::Recording];
+pub const SWITCHES: [Action; 3] = [Action::Email, Action::SirenOnAlarm, Action::Recording];
 const SIREN: Duration = Duration::from_secs(180);
 
 /// Something to do in the window when an answer comes.
@@ -80,6 +81,7 @@ pub struct App {
     link: String,
     naming: String,
     chosen: Vec<CameraId>,
+    rules: Rules,
     voice: Option<(CameraId, sound_stream::Microphone)>,
 }
 
@@ -104,7 +106,14 @@ fn problem_text(p: Problem) -> String {
     word("problem", name)
 }
 
-fn action_text(a: Action) -> &'static str {
+/// A button that stays pressed. Gives whether it changed.
+fn switch(ui: &mut Ui, on: &mut bool, text: &str) -> bool {
+    let clicked = ui.add(egui::Button::new(text).selected(*on)).clicked();
+    *on ^= clicked;
+    clicked
+}
+
+pub fn action_text(a: Action) -> &'static str {
     match a {
         Action::Siren => t("action_siren"),
         Action::Spotlight => t("action_spotlight"),
@@ -115,7 +124,7 @@ fn action_text(a: Action) -> &'static str {
     }
 }
 
-fn seen_text(seen: &[String]) -> String {
+pub fn seen_text(seen: &[String]) -> String {
     seen.iter().map(|s| word("seen", s)).collect::<Vec<_>>().join(", ")
 }
 
@@ -210,6 +219,7 @@ impl App {
             link: String::new(),
             naming: String::new(),
             chosen: Vec::new(),
+            rules: Rules::default(),
             voice: None,
         };
         app.listen();
@@ -610,12 +620,12 @@ impl App {
         let mut talk = false;
         ui.horizontal_wrapped(|ui| {
             let mut sound = view.sound();
-            if ui.toggle_value(&mut sound, t("sound")).changed() {
+            if switch(ui, &mut sound, t("sound")) {
                 view.set_sound(sound);
             }
             let mut talking = self.voice.is_some();
             let text = t(if talking { "talking" } else { "talk" });
-            talk = ui.toggle_value(&mut talking, text).changed();
+            talk = switch(ui, &mut talking, text);
             if ui.button(t("photo")).clicked() {
                 let to = file(&name, "jpg");
                 self.ask(Request::Photo(id.clone(), Quality::Main), move |app, r| {
@@ -628,7 +638,7 @@ impl App {
                 });
             }
             let mut saving = view.saving();
-            if ui.toggle_value(&mut saving, t("record_here")).changed() {
+            if switch(ui, &mut saving, t("record_here")) {
                 let to = file(&name, "mp4");
                 let done = view.save(saving.then(|| to.clone()));
                 said = Some(done.map_or_else(
@@ -678,7 +688,7 @@ impl App {
                 }
             }
             for (n, text) in &self.about.replies {
-                if ui.button(format!("🗨 {text}")).clicked() {
+                if ui.button(format!("💬 {text}")).clicked() {
                     orders.push(Request::Reply(id.clone(), *n));
                 }
             }
@@ -764,7 +774,11 @@ impl App {
             let mut day = self.calendar.day;
             for d in 1..=first.days_in_month() {
                 let there = self.calendar.days.contains(&(d as u8));
-                ui.add_enabled_ui(there || d == day, |ui| ui.selectable_value(&mut day, d, d.to_string()));
+                ui.add_enabled_ui(there || d == day, |ui| {
+                    ui.add(egui::Button::selectable(d == day, d.to_string()).min_size(Vec2::splat(30.0)))
+                        .clicked()
+                        .then(|| day = d)
+                });
             }
             if day != self.calendar.day {
                 self.calendar.day = day;
@@ -775,14 +789,15 @@ impl App {
             self.look_month();
         }
         let mut chosen = None;
-        egui::Panel::left("pieces").default_size(290.0).show(ui, |ui| {
+        egui::Panel::left("pieces").default_size(290.0).min_size(230.0).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let Some(found) = &self.calendar.found else { return drop(ui.spinner()) };
                 if found.files.is_empty() && found.events.is_empty() {
                     ui.label(t("nothing_recorded"));
                 }
                 for (a, b, seen) in found.events.iter().rev() {
-                    if ui.button(format!("{}  {}", time(*a), seen_text(seen))).clicked() {
+                    let text = format!("{}  {}", time(*a), seen_text(seen));
+                    if ui.add(egui::Button::new(text).truncate()).clicked() {
                         chosen = Some((*a, *b));
                     }
                 }
@@ -959,6 +974,11 @@ impl App {
             });
             ui.separator();
             self.groups(ui);
+            ui.separator();
+            let hub = matches!(self.home, Home::Hub(_));
+            for request in self.rules.show(ui, &self.info, hub) {
+                self.order(request);
+            }
             ui.separator();
             self.hub(ui);
         });

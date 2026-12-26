@@ -6,6 +6,7 @@ mod decode;
 mod keep;
 mod live;
 mod paint;
+mod rules;
 mod sound;
 mod text;
 
