@@ -48,7 +48,7 @@ struct State {
 #[derive(Default)]
 struct Alerts {
     /// The newest is the last.
-    last: VecDeque<(Alert, Vec<u8>)>,
+    last: VecDeque<Alert>,
     /// When each camera last saw each thing.
     seen: HashMap<(CameraId, String), u64>,
 }
@@ -91,16 +91,16 @@ impl Fleet {
     pub fn start(store: Store) -> std::io::Result<Self> {
         let config = store.load()?;
         let fleet = Self(Arc::new(Inner {
-            store,
             config: Mutex::new(config.clone()),
             devices: Mutex::default(),
-            alerts: Mutex::default(),
+            alerts: Mutex::new(Alerts { last: store.alerts().into(), seen: HashMap::new() }),
             // Numbers go on growing after a restart.
             next_alert: AtomicU64::new(now()),
             sirens: Mutex::default(),
             lives: Mutex::default(),
             news: broadcast::channel(64).0,
             again: tokio::sync::Notify::new(),
+            store,
         }));
         for device in config.devices {
             fleet.watch(device);
@@ -247,13 +247,12 @@ impl Fleet {
                 self.configure(|c| c.guards.retain(|g| g.name != name))?;
                 Response::Ok
             }
-            Request::Alerts => {
-                Response::Alerts(lock(&self.0.alerts).last.iter().rev().map(|(a, _)| a.clone()).collect())
-            }
+            Request::Alerts => Response::Alerts(lock(&self.0.alerts).last.iter().rev().cloned().collect()),
             Request::AlertPhoto(id) => {
-                let alerts = lock(&self.0.alerts);
-                let found = alerts.last.iter().find(|(a, photo)| a.id == id && !photo.is_empty());
-                Response::Photo(found.ok_or(Problem::Unknown)?.1.clone())
+                let store = self.0.store.clone();
+                let kept = tokio::task::spawn_blocking(move || store.kept_alert(id)).await;
+                let photo = kept.ok().and_then(Result::ok).map(|k| k.1).filter(|p| !p.is_empty());
+                Response::Photo(photo.ok_or(Problem::Unknown)?)
             }
             Request::AddDevice(login) => {
                 self.add(login).await?;
@@ -530,23 +529,32 @@ impl Fleet {
         let alert = Alert { id: number, camera: id, name, seen: event.seen, at };
         let (fleet, whose, what) = (self.clone(), alert.camera.clone(), alert.seen.clone());
         tokio::spawn(async move { fleet.alarm(&whose, &what).await });
+        let mut old = Vec::new();
         {
             let mut alerts = lock(&self.0.alerts);
-            alerts.last.push_back((alert.clone(), Vec::new()));
-            if alerts.last.len() > REMEMBERED {
-                alerts.last.pop_front();
+            alerts.last.push_back(alert.clone());
+            while alerts.last.len() > REMEMBERED {
+                old.extend(alerts.last.pop_front());
             }
         }
         // First the alert, which cannot wait for the photo.
-        let _ = self.0.news.send(News::Alert(alert));
-        match camera.snapshot(event.channel, Quality::Sub).await {
-            Ok(photo) => {
-                if let Some(a) = lock(&self.0.alerts).last.iter_mut().find(|(a, _)| a.id == number) {
-                    a.1.clone_from(&photo);
-                }
-                let _ = self.0.news.send(News::Photo(number, photo));
+        let _ = self.0.news.send(News::Alert(alert.clone()));
+        let photo = camera.snapshot(event.channel, Quality::Sub).await.unwrap_or_else(|e| {
+            tracing::warn!("no photo of an alert: {e}");
+            Vec::new()
+        });
+        let store = self.0.store.clone();
+        let kept = photo.clone();
+        let keep = tokio::task::spawn_blocking(move || {
+            if let Err(e) = store.keep_alert(&alert, &kept) {
+                tracing::warn!("cannot keep an alert: {e}");
             }
-            Err(e) => tracing::warn!("no photo of an alert: {e}"),
+            old.iter().for_each(|a| store.forget_alert(a.id));
+        });
+        // Whoever hears of the photo may ask for it.
+        let _ = keep.await;
+        if !photo.is_empty() {
+            let _ = self.0.news.send(News::Photo(number, photo));
         }
     }
 }

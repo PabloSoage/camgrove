@@ -26,7 +26,7 @@ import io.github.pablosoage.garita.R
 fun LockScreen() {
     val activity = LocalActivity.current ?: return
     LifecycleResumeEffect(Unit) {
-        Lock.open(activity)
+        Lock.openAlone(activity)
         onPauseOrDispose {}
     }
     Surface(Modifier.fillMaxSize()) {

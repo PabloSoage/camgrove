@@ -3,7 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+// All, or only one to be quicker while something is tried: -Pabi=x86_64
+val abis = providers.gradleProperty("abi").orNull?.let { listOf(it) } ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 android {
     namespace = "io.github.pablosoage.garita"
@@ -90,6 +91,7 @@ val buildRust = tasks.register<Exec>("buildRust") {
         inputs.file("../../crates/$it/Cargo.toml")
     }
     inputs.files("../../Cargo.lock", "../../Cargo.toml")
+    inputs.property("abis", abis)
     outputs.dir("src/main/jniLibs")
     commandLine(
         listOf(if (cargo.exists()) cargo.absolutePath else "cargo", "ndk") + abis.flatMap { listOf("-t", it) } +

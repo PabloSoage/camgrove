@@ -30,6 +30,9 @@ object Lock {
     private var left = 0L
     private var asking = false
 
+    /** It asks by itself only once: after saying no, there is a button. */
+    private var fresh = true
+
     /** Whether the phone has something to ask for. */
     fun possible(context: Context) = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
@@ -40,7 +43,12 @@ object Lock {
         hide(activity)
     }
 
+    fun openAlone(activity: Activity) {
+        if (fresh) open(activity)
+    }
+
     fun open(activity: Activity) {
+        fresh = false
         // To take the lock off the phone its code was needed: this must not leave the owner out.
         if (possible(activity)) ask(activity) { closed = false } else closed = false
     }
@@ -53,12 +61,18 @@ object Lock {
 
     fun left() {
         left = SystemClock.elapsedRealtime()
+        // The page that asks for the code also hides this one.
+        if (!asking) fresh = true
     }
 
     /** With the lock, the cameras are not seen in the list of open apps either. */
     private fun hide(activity: Activity) {
-        val secure = WindowManager.LayoutParams.FLAG_SECURE
-        activity.window.setFlags(if (on) secure else 0, secure)
+        if (Build.VERSION.SDK_INT >= 33) {
+            activity.setRecentsScreenshotEnabled(!on)
+        } else {
+            val secure = WindowManager.LayoutParams.FLAG_SECURE
+            activity.window.setFlags(if (on) secure else 0, secure)
+        }
     }
 
     private fun ask(activity: Activity, then: () -> Unit) {

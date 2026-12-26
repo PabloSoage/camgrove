@@ -8,7 +8,7 @@ use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use garita_baichuan::Login;
 use serde::{Deserialize, Serialize};
 
-use crate::{Action, CameraId, Guard, Step};
+use crate::{Action, Alert, CameraId, Guard, Step};
 
 /// Everything that is remembered.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -74,35 +74,68 @@ impl Store {
     /// Reads them. A file that is not there is empty settings, but one that cannot be read is an error, so
     /// that it is not written over.
     pub fn load(&self) -> io::Result<Config> {
-        let mut data = match std::fs::read(&self.path) {
-            Ok(d) => d,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Config::default()),
-            Err(e) => return Err(e),
-        };
-        let text = match self.cipher()? {
-            None => &data[..],
-            Some(key) => {
-                let (nonce, secret) = data.split_at_mut_checked(NONCE_LEN).ok_or(ErrorKind::InvalidData)?;
-                let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| ErrorKind::InvalidData)?;
-                key.open_in_place(nonce, Aad::empty(), secret).map_err(|_| ErrorKind::InvalidData)?
-            }
-        };
-        Ok(serde_json::from_slice(text)?)
+        match self.read(&self.path) {
+            Ok(text) => Ok(serde_json::from_slice(&text)?),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Config::default()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Writes them, all or nothing.
     pub fn save(&self, config: &Config) -> io::Result<()> {
-        let mut data = serde_json::to_vec_pretty(config)?;
+        self.write(&self.path, serde_json::to_vec_pretty(config)?)
+    }
+
+    fn alert(&self, id: u64) -> PathBuf {
+        self.path.with_extension("alerts").join(id.to_string())
+    }
+
+    /// Keeps an alert, with its photo once there is one.
+    pub(crate) fn keep_alert(&self, alert: &Alert, photo: &[u8]) -> io::Result<()> {
+        let data = postcard::to_stdvec(&(alert, photo)).map_err(|_| ErrorKind::InvalidData)?;
+        self.write(&self.alert(alert.id), data)
+    }
+
+    /// An alert that is kept, and its photo.
+    pub(crate) fn kept_alert(&self, id: u64) -> io::Result<(Alert, Vec<u8>)> {
+        Ok(postcard::from_bytes(&self.read(&self.alert(id))?).map_err(|_| ErrorKind::InvalidData)?)
+    }
+
+    pub(crate) fn forget_alert(&self, id: u64) {
+        let _ = std::fs::remove_file(self.alert(id));
+    }
+
+    /// Those that are kept, the newest at the end.
+    pub(crate) fn alerts(&self) -> Vec<Alert> {
+        let files = std::fs::read_dir(self.path.with_extension("alerts")).into_iter().flatten().flatten();
+        let mut ids: Vec<u64> = files.filter_map(|f| f.file_name().to_str()?.parse().ok()).collect();
+        ids.sort_unstable();
+        ids.into_iter().filter_map(|id| Some(self.kept_alert(id).ok()?.0)).collect()
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let mut data = std::fs::read(path)?;
+        if let Some(key) = self.cipher()? {
+            let (nonce, secret) = data.split_at_mut_checked(NONCE_LEN).ok_or(ErrorKind::InvalidData)?;
+            let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| ErrorKind::InvalidData)?;
+            let len = key.open_in_place(nonce, Aad::empty(), secret).map_err(|_| ErrorKind::InvalidData)?.len();
+            data.truncate(NONCE_LEN + len);
+            data.drain(..NONCE_LEN);
+        }
+        Ok(data)
+    }
+
+    fn write(&self, path: &Path, mut data: Vec<u8>) -> io::Result<()> {
         if let Some(key) = self.cipher()? {
             let nonce = key.seal_in_place_append_tag(Aad::empty(), &mut data).map_err(|_| ErrorKind::InvalidData)?;
             data.splice(..0, nonce.as_ref().iter().copied());
         }
-        if let Some(folder) = self.path.parent().filter(|f| !f.as_os_str().is_empty()) {
+        if let Some(folder) = path.parent().filter(|f| !f.as_os_str().is_empty()) {
             std::fs::create_dir_all(folder)?;
         }
-        let new = self.path.with_extension("new");
+        let new = path.with_extension("new");
         write_private(&new, &data)?;
-        std::fs::rename(&new, &self.path)
+        std::fs::rename(&new, path)
     }
 }
 
@@ -137,6 +170,16 @@ mod tests {
             store.save(&Config { devices, ..Config::default() }).unwrap();
             assert_eq!(store.load().unwrap().devices[0].login.password, "very secret");
             let raw = std::fs::read(folder.join("a/config")).unwrap();
+            let camera = CameraId { device: "a".into(), channel: 0 };
+            for id in [10, 9] {
+                let alert = Alert { id, camera: camera.clone(), name: "Gate".into(), seen: vec![], at: id };
+                store.keep_alert(&alert, b"").unwrap();
+                store.keep_alert(&alert, b"photo").unwrap();
+            }
+            assert_eq!(store.alerts().iter().map(|a| a.id).collect::<Vec<_>>(), [9, 10]);
+            assert_eq!(store.kept_alert(9).unwrap().1, b"photo");
+            store.forget_alert(9);
+            assert_eq!(store.alerts().len(), 1);
             assert_eq!(raw.windows(11).any(|w| w == b"very secret"), key.is_none());
             if key.is_some() {
                 assert!(Store::new(folder.join("a/config"), Some([8; 32])).load().is_err());
