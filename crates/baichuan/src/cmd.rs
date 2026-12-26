@@ -1,0 +1,29 @@
+//! The numbers of the messages.
+#![allow(missing_docs)]
+
+pub const LOGIN: u32 = 1;
+pub const LOGOUT: u32 = 2;
+pub const LIVE_START: u32 = 3;
+pub const LIVE_STOP: u32 = 4;
+pub const EVENTS: u32 = 31;
+pub const ALARM: u32 = 33;
+pub const OSD: u32 = 44;
+pub const ENCODING: u32 = 56;
+pub const SET_ENCODING: u32 = 57;
+pub const VERSION: u32 = 80;
+pub const RECORDING: u32 = 81;
+pub const SET_RECORDING: u32 = 82;
+pub const LINK: u32 = 93;
+pub const SNAPSHOT: u32 = 109;
+pub const CHANNELS: u32 = 145;
+pub const STREAMS: u32 = 146;
+pub const SET_EMAIL: u32 = 216;
+pub const EMAIL: u32 = 217;
+pub const SET_PUSH: u32 = 218;
+pub const PUSH: u32 = 219;
+pub const SET_SIREN_ON_ALARM: u32 = 231;
+pub const SIREN_ON_ALARM: u32 = 232;
+pub const HEARTBEAT: u32 = 234;
+pub const BATTERY: u32 = 252;
+pub const SIREN: u32 = 263;
+pub const SPOTLIGHT: u32 = 288;

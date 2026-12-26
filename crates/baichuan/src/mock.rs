@@ -1,0 +1,338 @@
+//! A camera that is not one: enough of it to test and to try the app. It gives a video of its own if it
+//! has none to give, which has the shape of a video but cannot be decoded.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc};
+
+use crate::crypt::{self, SessionKey, md5_31};
+use crate::frame::{self, CLASS_MODERN, Header};
+use crate::media::{self, VideoCodec};
+use crate::xml::{self, Element};
+use crate::{Error, cmd};
+
+const NONCE: &str = "9E6D1FCB9E69846D";
+
+/// A picture of the video it gives.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    /// Whether decoding can start here.
+    pub key: bool,
+    /// Its units.
+    pub data: Bytes,
+}
+
+/// What the camera is like.
+#[derive(Clone, Debug)]
+pub struct Model {
+    /// Its name.
+    pub name: String,
+    /// How many channels it has.
+    pub channels: u8,
+    /// The password of `admin`.
+    pub password: String,
+    /// Its photo.
+    pub photo: Bytes,
+    /// Its video, over and over.
+    pub video: Arc<Vec<Picture>>,
+    /// How the video is compressed.
+    pub codec: VideoCodec,
+    /// Its size.
+    pub size: (u32, u32),
+    /// Pictures per second.
+    pub fps: u8,
+    /// Its sound, as ADTS, over and over. Each piece lasts 64 ms.
+    pub sound: Arc<Vec<Bytes>>,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        let mut photo = vec![0xff, 0xd8];
+        photo.resize(5000, 7);
+        let picture = |key: bool, len: usize| {
+            let mut data = vec![0, 0, 0, 1, if key { 0x65 } else { 0x41 }];
+            data.resize(len, 0x55);
+            Picture { key, data: data.into() }
+        };
+        let video = (0..20).map(|i| if i == 0 { picture(true, 60_000) } else { picture(false, 4_000) }).collect();
+        Self {
+            name: "Mock".into(),
+            channels: 1,
+            password: "secret".into(),
+            photo: photo.into(),
+            video: Arc::new(video),
+            codec: VideoCodec::H264,
+            size: (640, 360),
+            fps: 20,
+            sound: Arc::new(Vec::new()),
+        }
+    }
+}
+
+/// A camera that is running. It stops when it is dropped.
+pub struct Mock {
+    /// The port it listens on.
+    pub port: u16,
+    state: Arc<State>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+struct State {
+    model: Model,
+    /// What the settings are, by the number of the message that reads them and the channel.
+    settings: Mutex<HashMap<(u32, u8), String>>,
+    /// Every message that changed something.
+    asked: Mutex<Vec<(u32, String)>>,
+    events: broadcast::Sender<String>,
+}
+
+impl Drop for Mock {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Mock {
+    /// Starts one at an address, such as `127.0.0.1:0`.
+    pub async fn start(address: &str, model: Model) -> std::io::Result<Self> {
+        let listener = TcpListener::bind(address).await?;
+        let port = listener.local_addr()?.port();
+        let state = Arc::new(State {
+            model,
+            settings: Mutex::default(),
+            asked: Mutex::default(),
+            events: broadcast::channel(16).0,
+        });
+        let shared = state.clone();
+        let task = tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                sessions.spawn(serve(stream, shared.clone()));
+            }
+        });
+        Ok(Self { port, state, task })
+    }
+
+    /// Sees something: `MD`, `visitor`; and `people`, `vehicle`... or `none`.
+    pub fn see(&self, channel: u8, status: &str, ai: &str) {
+        let inside = format!(
+            "<AlarmEvent version=\"1.1\">\n<channelId>{channel}</channelId>\n<status>{status}</status>\n\
+             <AItype>{ai}</AItype>\n</AlarmEvent>"
+        );
+        let _ = self.state.events.send(xml::body("AlarmEventList", &inside));
+    }
+
+    /// The messages that changed something: their numbers and what they said.
+    pub fn asked(&self) -> Vec<(u32, String)> {
+        self.state.asked.lock().unwrap().clone()
+    }
+}
+
+impl State {
+    fn setting(&self, get: u32, channel: u8) -> Option<String> {
+        if let Some(now) = self.settings.lock().unwrap().get(&(get, channel)) {
+            return Some(now.clone());
+        }
+        let on_off = |name| xml::body(name, &format!("<channelId>{channel}</channelId>\n<enable>0</enable>"));
+        let ((w, h), fps) = (self.model.size, self.model.fps);
+        let codec = u8::from(self.model.codec == VideoCodec::H265);
+        Some(match get {
+            cmd::EMAIL => on_off("EmailTask"),
+            cmd::PUSH => on_off("PushTask"),
+            cmd::SIREN_ON_ALARM => on_off("AudioTask"),
+            cmd::RECORDING => on_off("Record"),
+            cmd::OSD => {
+                let name = match self.model.channels {
+                    1 => self.model.name.clone(),
+                    _ => format!("{} {}", self.model.name, channel + 1),
+                };
+                xml::body("OsdChannelName", &format!("<channelId>{channel}</channelId>\n<name>{name}</name>"))
+            }
+            cmd::VERSION => xml::body(
+                "VersionInfo",
+                &format!(
+                    "<name>{}</name>\n<type>RLC-MOCK</type>\n<firmwareVersion>v3.1.0.1</firmwareVersion>",
+                    self.model.name
+                ),
+            ),
+            cmd::ENCODING => xml::body(
+                "Compression",
+                &format!(
+                    "<channelId>{channel}</channelId>\n<mainStream><audio>1</audio><width>{w}</width><height>{h}</height>\
+                     <videoEncType>{codec}</videoEncType><frame>{fps}</frame><bitRate>4096</bitRate></mainStream>\n\
+                     <subStream><audio>1</audio><width>{w}</width><height>{h}</height>\
+                     <videoEncType>{codec}</videoEncType><frame>{fps}</frame><bitRate>256</bitRate></subStream>"
+                ),
+            ),
+            _ => return None,
+        })
+    }
+}
+
+fn packet(cmd: u32, id: u32, status: u16, extension: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(24 + extension.len() + body.len());
+    let len = (extension.len() + body.len()) as u32;
+    Header { cmd, len, id, status, class: CLASS_MODERN, offset: extension.len() as u32 }.write(&mut out);
+    out.extend_from_slice(extension);
+    out.extend_from_slice(body);
+    out
+}
+
+async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
+    stream.set_nodelay(true)?;
+    let mut buf = BytesMut::new();
+    let key = SessionKey::new(NONCE, &state.model.password);
+    let sealed = |text: &str| {
+        let mut data = text.as_bytes().to_vec();
+        key.encrypt(&mut data);
+        data
+    };
+    let (read, mut write) = stream.split();
+    let mut read = read;
+    let (to, mut out) = mpsc::channel::<Vec<u8>>(64);
+    let mut lives: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
+    let mut events = None::<broadcast::Receiver<String>>;
+    let mut entered = false;
+    loop {
+        while let Some(m) = frame::decode(&mut buf)? {
+            let (cmd, id) = (m.header.cmd, m.header.id);
+            let open = |data: &[u8]| {
+                let mut data = data.to_vec();
+                if entered {
+                    key.decrypt(&mut data)
+                } else {
+                    crypt::xor(&mut data, m.header.xor_offset())
+                }
+                String::from_utf8_lossy(&data).into_owned()
+            };
+            let body = open(&m.body);
+            let channel = (id as u8).wrapping_sub(1);
+            let reply = match cmd {
+                cmd::LOGIN if m.body.is_empty() => {
+                    let offer = xml::body("Encryption", &format!("<type>md5</type>\n<nonce>{NONCE}</nonce>"));
+                    let mut data = offer.into_bytes();
+                    crypt::xor(&mut data, m.header.xor_offset());
+                    packet(cmd, id, 0xdd12, &[], &data)
+                }
+                cmd::LOGIN => {
+                    let login = Element::parse(&body)?;
+                    let right = login.get("userName") == Some(&md5_31(&format!("admin{NONCE}")))
+                        && login.get("password") == Some(&md5_31(&format!("{}{NONCE}", state.model.password)));
+                    if !right {
+                        write.write_all(&packet(cmd, id, 401, &[], &[])).await?;
+                        return Err(Error::Login);
+                    }
+                    entered = true;
+                    let kind = if state.model.channels > 1 { "nvr" } else { "ipc" };
+                    let n = state.model.channels;
+                    let info = format!("<type>{kind}</type>\n<channelNum>{n}</channelNum>");
+                    packet(cmd, id, 200, &[], &sealed(&xml::body("DeviceInfo", &info)))
+                }
+                _ if !entered => return Err(Error::Login),
+                cmd::EVENTS => {
+                    events = Some(state.events.subscribe());
+                    packet(cmd, id, 200, &[], &[])
+                }
+                cmd::LINK | cmd::LOGOUT => packet(cmd, id, 200, &[], &[]),
+                cmd::SNAPSHOT => {
+                    let photo = &state.model.photo;
+                    let said = format!("<channelId>{channel}</channelId>\n<pictureSize>{}</pictureSize>", photo.len());
+                    let mut all = packet(cmd, id, 200, &[], &sealed(&xml::body("Snap", &said)));
+                    for part in photo.chunks(1024) {
+                        all.extend(packet(cmd, id, 200, &sealed(BINARY), part));
+                    }
+                    all
+                }
+                cmd::LIVE_START => {
+                    lives.insert(id & 0xff, tokio::spawn(play(state.clone(), key.clone(), id, to.clone())));
+                    packet(cmd, id, 200, &[], &[])
+                }
+                cmd::LIVE_STOP => {
+                    if let Some(live) = lives.remove(&(id & 0xff)) {
+                        live.abort();
+                    }
+                    packet(cmd, id, 200, &[], &[])
+                }
+                _ => {
+                    let get = match cmd {
+                        cmd::SET_EMAIL => Some(cmd::EMAIL),
+                        cmd::SET_PUSH => Some(cmd::PUSH),
+                        cmd::SET_SIREN_ON_ALARM => Some(cmd::SIREN_ON_ALARM),
+                        cmd::SET_RECORDING => Some(cmd::RECORDING),
+                        cmd::SIREN | cmd::SPOTLIGHT => None,
+                        _ => {
+                            let (status, body) = match state.setting(cmd, channel) {
+                                Some(s) => (200, sealed(&s)),
+                                None => (405, Vec::new()),
+                            };
+                            write.write_all(&packet(cmd, id, status, &[], &body)).await?;
+                            continue;
+                        }
+                    };
+                    if let Some(get) = get {
+                        state.settings.lock().unwrap().insert((get, channel), body.clone());
+                    }
+                    state.asked.lock().unwrap().push((cmd, body));
+                    packet(cmd, id, 200, &[], &[])
+                }
+            };
+            write.write_all(&reply).await?;
+        }
+        let event = async {
+            match &mut events {
+                Some(e) => e.recv().await.ok(),
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            n = read.read_buf(&mut buf) => if n? == 0 {
+                lives.values().for_each(|l| l.abort());
+                return Ok(());
+            },
+            Some(data) = out.recv() => write.write_all(&data).await?,
+            Some(e) = event => write.write_all(&packet(cmd::ALARM, 0, 200, &[], &sealed(&e))).await?,
+        }
+    }
+}
+
+const BINARY: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<Extension version=\"1.1\">\n\
+    <binaryData>1</binaryData>\n</Extension>\n";
+
+/// Sends the video at its pace, with the start of every message encrypted, as new cameras do.
+async fn play(state: Arc<State>, key: SessionKey, id: u32, to: mpsc::Sender<Vec<u8>>) {
+    let model = &state.model;
+    let every = Duration::from_micros(1_000_000 / u64::from(model.fps.max(1)));
+    let mut tick = tokio::time::interval(every);
+    let mut wire = Vec::new();
+    media::write_info(&mut wire, model.size.0, model.size.1, model.fps);
+    let (mut micros, mut heard, mut n) = (0u64, 0u64, 0usize);
+    loop {
+        tick.tick().await;
+        let p = &model.video[n % model.video.len()];
+        media::write_video(&mut wire, model.codec, p.key, micros as u32, &p.data);
+        while !model.sound.is_empty() && heard <= micros {
+            media::write_aac(&mut wire, &model.sound[(heard / 64_000) as usize % model.sound.len()]);
+            heard += 64_000;
+        }
+        for part in wire.chunks(32 << 10) {
+            let secret = part.len().min(1024);
+            let mut extension = BINARY
+                .replace("</Extension>", &format!("<encryptLen>{secret}</encryptLen>\n</Extension>"))
+                .into_bytes();
+            key.encrypt(&mut extension);
+            let mut part = part.to_vec();
+            key.encrypt(&mut part[..secret]);
+            if to.send(packet(cmd::LIVE_START, id, 200, &extension, &part)).await.is_err() {
+                return;
+            }
+        }
+        wire.clear();
+        n += 1;
+        micros += every.as_micros() as u64;
+    }
+}
