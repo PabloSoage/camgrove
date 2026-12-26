@@ -11,6 +11,7 @@ use garita_baichuan::{Camera, Event, Login, Media, Moment, Quality};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::relay::Relay;
 use crate::store::{Config, DeviceConfig, Store};
 use crate::{
     Action, Alert, CameraId, CameraInfo, DeviceInfo, HomeInfo, Maintenance, News, Problem, Request, Response, Talking,
@@ -52,6 +53,9 @@ struct Alerts {
     seen: HashMap<(CameraId, String), u64>,
 }
 
+/// The video of a camera, while somebody looks at it.
+type Slot = Arc<tokio::sync::Mutex<Option<Relay>>>;
+
 struct Inner {
     store: Store,
     config: Mutex<Config>,
@@ -59,6 +63,7 @@ struct Inner {
     alerts: Mutex<Alerts>,
     next_alert: AtomicU64,
     sirens: Mutex<HashMap<CameraId, JoinHandle<()>>>,
+    lives: Mutex<HashMap<(CameraId, Quality), Slot>>,
     news: broadcast::Sender<News>,
     again: tokio::sync::Notify,
 }
@@ -93,6 +98,7 @@ impl Fleet {
             // Numbers go on growing after a restart.
             next_alert: AtomicU64::new(now()),
             sirens: Mutex::default(),
+            lives: Mutex::default(),
             news: broadcast::channel(64).0,
             again: tokio::sync::Notify::new(),
         }));
@@ -435,19 +441,15 @@ impl Fleet {
 
     /// Live video and audio, until the result is dropped.
     pub async fn live(&self, id: &CameraId, quality: Quality) -> Result<mpsc::Receiver<Media>, Problem> {
-        let mut live = self.camera(id).await?.live(id.channel, quality).await?;
-        let (to, from) = mpsc::channel(8);
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    piece = live.next() => match piece {
-                        Some(p) => if to.send(p).await.is_err() { return },
-                        None => return,
-                    },
-                    () = to.closed() => return,
-                }
-            }
-        });
+        let slot = lock(&self.0.lives).entry((id.clone(), quality)).or_default().clone();
+        // If two come at once, the second waits for the video that the first is opening.
+        let mut slot = slot.lock().await;
+        if let Some(from) = slot.as_ref().and_then(Relay::join) {
+            return Ok(from);
+        }
+        let relay = Relay::start(self.camera(id).await?.live(id.channel, quality).await?);
+        let from = relay.join().ok_or(Problem::Unreachable)?;
+        *slot = Some(relay);
         Ok(from)
     }
 

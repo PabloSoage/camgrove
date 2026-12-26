@@ -1,7 +1,7 @@
 //! Writes MP4 files as the pieces of a stream arrive, without converting anything. The file is made of
 //! fragments: if it is cut in the middle, what there is can still be seen.
 
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 
 use garita_baichuan::{Media, VideoCodec};
 
@@ -11,6 +11,9 @@ const AUDIO: u32 = 2;
 const TICKS: u32 = 1_000_000;
 /// If two pictures are further apart than this, the clock of the camera jumped.
 const JUMP: u32 = 5_000_000;
+/// The most places that the index of a file has, and the bytes that are kept for it.
+const PLACES: usize = 200;
+const ROOM: usize = 40 + PLACES * 12 + 8;
 
 struct Sample {
     data: Vec<u8>,
@@ -19,13 +22,18 @@ struct Sample {
 }
 
 /// An MP4 file that is being written.
-pub struct Mp4<W: Write> {
+pub struct Mp4<W: Write + Seek> {
     out: W,
     size: (u32, u32),
     /// How the video is, since the first whole picture.
     description: Option<(VideoCodec, Vec<u8>)>,
     /// Once the start of the file is written it cannot be said that there is sound.
     written: bool,
+    /// Where the start of the file says how long it lasts, and the room for its index: they are known at the end.
+    length: u64,
+    index: u64,
+    /// How many bytes and how much time each fragment has.
+    fragments: Vec<(u32, u32)>,
     sequence: u32,
     /// The last picture waits, to know how long it lasts.
     last: Option<(Vec<u8>, bool, u32)>,
@@ -150,7 +158,24 @@ fn aac(adts: &[u8]) -> Option<(AacConfig, &[u8])> {
     Some((AacConfig { bytes, rate: *RATES.get(usize::from(rate))?, channels }, sound))
 }
 
-impl<W: Write> Mp4<W> {
+/// Where the fragments are, in the room that was kept. Android says that a file without this lasts nothing.
+fn index(fragments: &[(u32, u32)]) -> Vec<u8> {
+    let places = fragments.chunks(fragments.len().div_ceil(PLACES).max(1));
+    let left = ROOM - 40 - places.len() * 12;
+    let mut out = Vec::with_capacity(ROOM);
+    put(&mut out, b"sidx", |o| {
+        numbers(o, &[0x0100_0000, VIDEO, TICKS, 0, 0, 0, left as u32, places.len() as u32]);
+        for place in places {
+            let (bytes, time) =
+                place.iter().fold((0u32, 0u32), |a, f| (a.0.saturating_add(f.0), a.1.saturating_add(f.1)));
+            numbers(o, &[bytes.min(0x7fff_ffff), time, 0x9000_0000]);
+        }
+    });
+    put(&mut out, b"free", |o| o.resize(o.len() + left - 8, 0));
+    out
+}
+
+impl<W: Write + Seek> Mp4<W> {
     /// Starts a file. The first picture in it is the first whole one that comes.
     pub fn new(out: W) -> Self {
         Self {
@@ -158,6 +183,9 @@ impl<W: Write> Mp4<W> {
             size: (1920, 1080),
             description: None,
             written: false,
+            length: 0,
+            index: 0,
+            fragments: Vec::new(),
             sequence: 0,
             last: None,
             video: Vec::new(),
@@ -217,6 +245,14 @@ impl<W: Write> Mp4<W> {
             self.close_picture(then.wrapping_add(50_000));
         }
         self.flush()?;
+        if self.written {
+            let milliseconds = u32::try_from(self.at[0] / 1000).unwrap_or(u32::MAX);
+            self.out.seek(SeekFrom::Start(self.length))?;
+            self.out.write_all(&milliseconds.to_be_bytes())?;
+            self.out.seek(SeekFrom::Start(self.index))?;
+            self.out.write_all(&index(&self.fragments))?;
+            self.out.seek(SeekFrom::End(0))?;
+        }
         self.out.flush()?;
         Ok(self.out)
     }
@@ -225,6 +261,8 @@ impl<W: Write> Mp4<W> {
         const MATRIX: [u32; 9] = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000];
         let (w, h) = self.size;
         let mut out = Vec::new();
+        let start = self.out.stream_position()?;
+        let mut length = 0;
         put(&mut out, b"ftyp", |o| o.extend_from_slice(b"isom\0\0\x02\0isomiso6mp41"));
         put(&mut out, b"moov", |o| {
             put(o, b"mvhd", |o| {
@@ -304,11 +342,19 @@ impl<W: Write> Mp4<W> {
                 });
             }
             put(o, b"mvex", |o| {
+                put(o, b"mehd", |o| {
+                    numbers(o, &[0]);
+                    length = start + o.len() as u64;
+                    numbers(o, &[0]);
+                });
                 for id in [VIDEO, AUDIO].into_iter().take(if sound.is_some() { 2 } else { 1 }) {
                     put(o, b"trex", |o| numbers(o, &[0, id, 1, 0, 0, 0]));
                 }
             });
         });
+        self.length = length;
+        self.index = start + out.len() as u64;
+        put(&mut out, b"free", |o| o.resize(o.len() + ROOM - 8, 0));
         self.out.write_all(&out)
     }
 
@@ -323,6 +369,7 @@ impl<W: Write> Mp4<W> {
             self.written = true;
         }
         self.sequence += 1;
+        let before = self.at[0];
         let tracks = [(VIDEO, std::mem::take(&mut self.video)), (AUDIO, std::mem::take(&mut self.audio))];
         let mut out = Vec::new();
         let mut places = Vec::new();
@@ -354,6 +401,7 @@ impl<W: Write> Mp4<W> {
             start += samples.iter().map(|s| s.data.len() as u32).sum::<u32>();
         }
         put(&mut out, b"mdat", |o| tracks.iter().flat_map(|(_, s)| s).for_each(|s| o.extend_from_slice(&s.data)));
+        self.fragments.push((out.len() as u32, (self.at[0] - before) as u32));
         self.out.write_all(&out)
     }
 }
@@ -374,7 +422,7 @@ mod tests {
 
     #[test]
     fn every_piece_is_in_the_file() {
-        let mut file = Mp4::new(Vec::new());
+        let mut file = Mp4::new(io::Cursor::new(Vec::new()));
         file.push(&Media::Info { width: 640, height: 480, fps: 10 }).unwrap();
         // AAC-LC of 16 kHz and one channel, with 2 bytes inside.
         let sound = Media::Aac(vec![0xff, 0xf1, 0x60, 0x40, 1, 0x3f, 0xfc, 0xaa, 0xbb].into());
@@ -388,11 +436,21 @@ mod tests {
             file.push(&Media::Video { codec: VideoCodec::H264, key, micros, data: data.into() }).unwrap();
             file.push(&sound).unwrap();
         }
-        let file = file.finish().unwrap();
+        let file = file.finish().unwrap().into_inner();
         let places =
             |name: &[u8]| file.windows(4).enumerate().filter(|(_, w)| *w == name).map(|(i, _)| i).collect::<Vec<_>>();
         let number = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
         assert_eq!((places(b"moov").len(), places(b"moof").len(), places(b"mp4a").len()), (1, 10, 1));
+        assert_eq!(number(places(b"mehd")[0] + 8), 9950);
+        // The index says where each fragment is.
+        let index = places(b"sidx")[0] + 4;
+        assert_eq!(number(index + 28), 10);
+        let mut at = index + 32 + 10 * 12 + number(index + 24) as usize;
+        for (i, moof) in places(b"moof").into_iter().enumerate() {
+            assert_eq!(at, moof - 4);
+            at += number(index + 32 + i * 12) as usize;
+        }
+        assert_eq!(at, file.len());
         let samples: Vec<u32> = places(b"trun").iter().map(|&at| number(at + 8)).collect();
         assert_eq!(samples.iter().sum::<u32>(), 200, "{samples:?}");
         // The first picture of each fragment is where it says.
@@ -403,10 +461,17 @@ mod tests {
     }
 
     #[test]
+    fn the_index_always_fits() {
+        for n in [1, PLACES, PLACES + 1, 100_000] {
+            assert_eq!(super::index(&vec![(1000, 1000); n]).len(), ROOM, "{n}");
+        }
+    }
+
+    #[test]
     fn nothing_without_a_whole_picture() {
-        let mut file = Mp4::new(Vec::new());
+        let mut file = Mp4::new(io::Cursor::new(Vec::new()));
         let data = vec![0, 0, 0, 1, 0x41, 1, 2, 3].into();
         file.push(&Media::Video { codec: VideoCodec::H264, key: false, micros: 0, data }).unwrap();
-        assert!(file.finish().unwrap().is_empty());
+        assert!(file.finish().unwrap().into_inner().is_empty());
     }
 }

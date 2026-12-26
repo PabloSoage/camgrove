@@ -311,6 +311,11 @@ fn packet(cmd: u32, id: u32, status: u16, extension: &[u8], body: &[u8]) -> Vec<
     out
 }
 
+/// Which video it is: the camera knows them by the channel and the size, not by who asked.
+fn video(id: u32, body: &str) -> u32 {
+    id & 0xff | u32::from(body.contains("subStream")) << 8
+}
+
 async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
     stream.set_nodelay(true)?;
     let mut buf = BytesMut::new();
@@ -383,12 +388,14 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
                     all
                 }
                 cmd::LIVE_START => {
-                    lives
-                        .insert(id & 0xff, tokio::spawn(play(state.clone(), key.clone(), (cmd, id), to.clone(), None)));
+                    lives.insert(
+                        video(id, &body),
+                        tokio::spawn(play(state.clone(), key.clone(), (cmd, id), to.clone(), None)),
+                    );
                     packet(cmd, id, 200, &[], &[])
                 }
                 cmd::LIVE_STOP => {
-                    if let Some(live) = lives.remove(&(id & 0xff)) {
+                    if let Some(live) = lives.remove(&video(id, &body)) {
                         live.abort();
                     }
                     packet(cmd, id, 200, &[], &[])

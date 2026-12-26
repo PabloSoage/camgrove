@@ -7,6 +7,7 @@ mod fleet;
 mod hub;
 mod meter;
 mod mp4;
+mod relay;
 mod remote;
 mod store;
 mod tls;

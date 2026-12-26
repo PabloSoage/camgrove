@@ -70,6 +70,17 @@ async fn events_arrive() {
 }
 
 #[tokio::test]
+async fn the_same_video_can_be_opened_again_at_once() {
+    let (_mock, camera) = camera(Model::default()).await;
+    for _ in 0..20 {
+        let mut live = camera.live(0, Quality::Main).await.unwrap();
+        for _ in 0..3 {
+            tokio::time::timeout(Duration::from_secs(5), live.next()).await.expect("it is seen").unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn live_video_starts_with_a_whole_picture() {
     let (_mock, camera) = camera(Model { fps: 100, ..Model::default() }).await;
     let mut live = camera.live(0, Quality::Main).await.unwrap();

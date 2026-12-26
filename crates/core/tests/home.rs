@@ -117,6 +117,14 @@ async fn everything(home: &Home) {
             _ => {}
         }
     }
+    // Another one that looks at the same starts at once, and goes on when the first leaves.
+    let mut other = home.live(&ids[2], Quality::Main).await.unwrap();
+    assert!(matches!(other.recv().await.unwrap(), Media::Info { .. }));
+    assert!(matches!(other.recv().await.unwrap(), Media::Video { key: true, .. }));
+    drop(live);
+    for _ in 0..20 {
+        assert!(other.recv().await.is_some());
+    }
     let missing = CameraId { device: "none".into(), channel: 0 };
     assert_eq!(home.live(&missing, Quality::Sub).await.unwrap_err(), Problem::Unknown);
 

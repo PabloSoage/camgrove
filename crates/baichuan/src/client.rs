@@ -132,6 +132,8 @@ struct Shared {
     gone: watch::Sender<bool>,
     /// Whoever watches may have stopped to look: silence does not mean that the camera is gone.
     patient: AtomicBool,
+    /// The videos that are being told to stop.
+    stops: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// What has to wait for room.
@@ -278,6 +280,7 @@ impl Camera {
             names: Mutex::default(),
             gone: watch::channel(false).0,
             patient: AtomicBool::new(false),
+            stops: Mutex::default(),
         });
         let tasks =
             vec![tokio::spawn(receive(read, buf, shared.clone())), tokio::spawn(keep_alive(Arc::downgrade(&shared)))];
@@ -391,6 +394,11 @@ impl Camera {
             "Preview",
             &format!("<channelId>{channel}</channelId>\n<handle>{handle}</handle>\n<streamType>{kind}</streamType>"),
         );
+        // The camera knows a video by its name: a stop that arrives late would end the new one.
+        let stops = std::mem::take(&mut *lock(&self.shared.stops));
+        for stop in stops {
+            let _ = stop.await;
+        }
         let id = self.shared.id(channel + 1);
         let (to, from) = mpsc::channel(WAITING);
         let key = (cmd::LIVE_START, id);
@@ -456,9 +464,13 @@ impl Drop for Live {
         let Some((camera, channel, body)) = self.stop.take() else { return };
         let stop = self.stop_with;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
+            let shared = camera.shared.clone();
+            let task = runtime.spawn(async move {
                 let _ = camera.ask(stop, Some(channel), &body).await;
             });
+            let mut stops = lock(&shared.stops);
+            stops.retain(|s| !s.is_finished());
+            stops.push(task);
         }
     }
 }

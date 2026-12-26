@@ -206,8 +206,13 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_open(
     let camera = text(&mut env, &camera).and_then(|c| c.parse().ok());
     let when = when(&mut env, &times);
     let (Some(camera), Some((runtime, home)), Ok(when)) = (camera, home(), when) else { return 0 };
-    // SAFETY: both come from this very call, and the surface is one or null, which gives nothing.
-    let window = unsafe { NativeWindow::from_surface(env.get_native_interface(), surface.as_raw()) };
+    // Android ends the app if it is asked about none.
+    let window = if surface.is_null() {
+        None
+    } else {
+        // SAFETY: both come from this very call, and it is a surface.
+        unsafe { NativeWindow::from_surface(env.get_native_interface(), surface.as_raw()) }
+    };
     let source = Source { camera, quality: quality(main), when };
     match Player::start(runtime, home, source, window, sound != 0) {
         Ok(p) => Box::into_raw(Box::new(p)) as jlong,
