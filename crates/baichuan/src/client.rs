@@ -17,9 +17,11 @@ use crate::crypt::{self, SessionKey};
 use crate::frame::{self, CLASS_LEGACY, CLASS_MODERN, Header, Message};
 use crate::media::{Media, Parser};
 use crate::xml::{self, Element};
-use crate::{Error, cmd};
+use crate::{Error, cmd, udp};
 
 const CONNECT: Duration = Duration::from_secs(8);
+/// How long to wait for TCP before trying UDP too.
+const LATE: Duration = Duration::from_millis(1500);
 const ANSWER: Duration = Duration::from_secs(12);
 /// The camera closes connections that say nothing for a minute.
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
@@ -144,6 +146,7 @@ type Waiting = Option<(mpsc::Sender<Media>, Vec<Media>)>;
 pub struct Camera {
     shared: Arc<Shared>,
     device: Arc<Device>,
+    sleeps: bool,
     _tasks: Arc<Tasks>,
 }
 
@@ -208,12 +211,51 @@ fn device_of(login: &Element) -> Device {
 impl Camera {
     /// Connects and enters.
     pub async fn connect(login: &Login) -> Result<Self, Error> {
-        let stream = timeout(CONNECT, TcpStream::connect((login.host.as_str(), login.port)))
-            .await
-            .map_err(|_| Error::Timeout)??;
+        let tcp = async {
+            let stream = timeout(CONNECT, TcpStream::connect((login.host.as_str(), login.port))).await;
+            Ok::<_, Error>(stream.map_err(|_| Error::Timeout)??)
+        };
+        let udp = async {
+            // Only a few need it: it starts when the usual way is late.
+            tokio::time::sleep(LATE).await;
+            udp::connect(&login.host, udp::PORT).await
+        };
+        tokio::pin!(tcp, udp);
+        let stream = tokio::select! {
+            stream = &mut tcp => match stream {
+                Ok(stream) => stream,
+                // Nobody at that port: a camera with a battery, or nothing at all.
+                Err(why) => {
+                    let udp = timeout(CONNECT, udp::connect(&login.host, udp::PORT)).await;
+                    return match udp {
+                        Ok(Ok((stream, nonce))) => Self::over_udp(stream, nonce, login).await,
+                        _ => Err(why),
+                    };
+                }
+            },
+            Ok((stream, nonce)) = &mut udp => return Self::over_udp(stream, nonce, login).await,
+        };
         stream.set_nodelay(true)?;
         let (read, write) = stream.into_split();
-        timeout(CONNECT, Self::start(read, write, login)).await.map_err(|_| Error::Timeout)?
+        timeout(CONNECT, Self::start(read, write, login, None)).await.map_err(|_| Error::Timeout)?
+    }
+
+    /// The same, over UDP and at another port than the usual one.
+    #[cfg(feature = "mock")]
+    pub async fn connect_udp(login: &Login, port: u16) -> Result<Self, Error> {
+        let (stream, nonce) = timeout(CONNECT, udp::connect(&login.host, port)).await.map_err(|_| Error::Timeout)??;
+        Self::over_udp(stream, nonce, login).await
+    }
+
+    async fn over_udp(stream: tokio::io::DuplexStream, nonce: Option<String>, login: &Login) -> Result<Self, Error> {
+        let (read, write) = tokio::io::split(stream);
+        let camera = timeout(CONNECT, Self::start(read, write, login, nonce)).await.map_err(|_| Error::Timeout)??;
+        Ok(Self { sleeps: true, ..camera })
+    }
+
+    /// The cameras of a network (its broadcast address) that answer over UDP.
+    pub async fn call(network: std::net::Ipv4Addr, wait: Duration) -> Vec<std::net::Ipv4Addr> {
+        udp::call(network, udp::PORT, wait).await
     }
 
     /// Whether a camera answers at an address. It does not try to enter.
@@ -226,17 +268,22 @@ impl Camera {
         matches!(timeout(wait, ask).await, Ok(Ok(m)) if m.header.cmd == cmd::LOGIN)
     }
 
-    async fn start<R, W>(mut read: R, mut write: W, login: &Login) -> Result<Self, Error>
+    async fn start<R, W>(mut read: R, mut write: W, login: &Login, nonce: Option<String>) -> Result<Self, Error>
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
         let mut buf = BytesMut::with_capacity(64 << 10);
-        write.write_all(&hello()).await?;
-        let m = read_message(&mut read, &mut buf).await?;
-        let offered = Element::parse(&text(m.body.to_vec(), None, m.header.xor_offset())?)?;
-        let account = offered.get("sigVer") == Some("v3");
-        let nonce = offered.get("nonce").ok_or(Error::AccountDevice)?;
+        let (nonce, account) = match nonce {
+            Some(nonce) => (nonce, false),
+            None => {
+                write.write_all(&hello()).await?;
+                let m = read_message(&mut read, &mut buf).await?;
+                let offered = Element::parse(&text(m.body.to_vec(), None, m.header.xor_offset())?)?;
+                let account = offered.get("sigVer") == Some("v3");
+                (offered.get("nonce").ok_or(Error::AccountDevice)?.to_owned(), account)
+            }
+        };
 
         let inside = format!(
             "<userName>{}</userName>\n<password>{}</password>\n<userVer>1</userVer>",
@@ -255,7 +302,7 @@ impl Camera {
             .write(&mut out);
         out.extend_from_slice(&body);
         write.write_all(&out).await?;
-        let key = SessionKey::new(nonce, &login.password);
+        let key = SessionKey::new(&nonce, &login.password);
         let m = loop {
             let m = read_message(&mut read, &mut buf).await?;
             if m.header.cmd == cmd::LOGIN {
@@ -284,7 +331,8 @@ impl Camera {
         });
         let tasks =
             vec![tokio::spawn(receive(read, buf, shared.clone())), tokio::spawn(keep_alive(Arc::downgrade(&shared)))];
-        let mut camera = Self { shared, device: Arc::new(device_of(&entered)), _tasks: Arc::new(Tasks(tasks)) };
+        let mut camera =
+            Self { shared, device: Arc::new(device_of(&entered)), sleeps: false, _tasks: Arc::new(Tasks(tasks)) };
         if let Ok(v) = camera.ask(cmd::VERSION, None, "").await {
             let mut device = (*camera.device).clone();
             let get = |name: &str| v.get(name).unwrap_or("").to_owned();
@@ -297,6 +345,11 @@ impl Camera {
     /// What the device is.
     pub fn device(&self) -> &Device {
         &self.device
+    }
+
+    /// Whether it has a battery, which lasts little if somebody is always connected.
+    pub fn sleeps(&self) -> bool {
+        self.sleeps
     }
 
     /// Whether the connection is over. A new one is needed then.

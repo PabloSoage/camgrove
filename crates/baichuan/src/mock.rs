@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::crypt::{self, SessionKey, md5_31};
@@ -15,7 +15,7 @@ use crate::documents::DOCUMENTS;
 use crate::frame::{self, CLASS_MODERN, Header};
 use crate::media::{self, VideoCodec};
 use crate::xml::{self, Element};
-use crate::{Error, cmd};
+use crate::{Error, cmd, udp};
 
 const NONCE: &str = "9E6D1FCB9E69846D";
 
@@ -81,6 +81,7 @@ pub struct Mock {
     pub port: u16,
     state: Arc<State>,
     task: tokio::task::JoinHandle<()>,
+    udp: Mutex<Option<tokio::task::JoinHandle<Option<()>>>>,
 }
 
 struct State {
@@ -97,6 +98,9 @@ struct State {
 impl Drop for Mock {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(udp) = self.udp.lock().unwrap().take() {
+            udp.abort();
+        }
     }
 }
 
@@ -116,10 +120,22 @@ impl Mock {
         let task = tokio::spawn(async move {
             let mut sessions = tokio::task::JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
+                let _ = stream.set_nodelay(true);
                 sessions.spawn(serve(stream, shared.clone()));
             }
         });
-        Ok(Self { port, state, task })
+        Ok(Self { port, state, task, udp: Mutex::default() })
+    }
+
+    /// Answers over UDP too, losing one datagram of each so many. Gives its port.
+    pub async fn over_udp(&self, address: &str, lose: Option<u32>) -> std::io::Result<u16> {
+        let socket = UdpSocket::bind(address).await?;
+        let port = socket.local_addr()?.port();
+        let old = self.udp.lock().unwrap().replace(tokio::spawn(meet(socket, self.state.clone(), lose)));
+        if let Some(old) = old {
+            old.abort();
+        }
+        Ok(port)
     }
 
     /// Sees something: `MD`, `visitor`; and `people`, `vehicle`... or `none`.
@@ -358,8 +374,36 @@ fn video(id: u32, body: &str) -> u32 {
     id & 0xff | u32::from(body.contains("subStream")) << 8
 }
 
-async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
-    stream.set_nodelay(true)?;
+/// Meets whoever calls over UDP. Each one goes on in a port of its own.
+async fn meet(socket: UdpSocket, state: Arc<State>, lose: Option<u32>) -> Option<()> {
+    let mut buf = vec![0; 2048];
+    let mut known: HashMap<u32, Vec<u8>> = HashMap::new();
+    let mut sessions = tokio::task::JoinSet::new();
+    loop {
+        let Ok((len, from)) = socket.recv_from(&mut buf).await else { continue };
+        let Some(said) = udp::read_hello(&buf[..len]) else { continue };
+        if said.find("C2D_S").is_some() {
+            let uid = udp::hello("<P2P><D2C_S_R><uid>MOCK</uid></D2C_S_R></P2P>");
+            let _ = socket.send_to(&uid, from).await;
+        } else if let Some(cid) = said.find("C2D_C").and_then(|c| c.number::<u32>("cid")) {
+            let own = UdpSocket::bind((socket.local_addr().ok()?.ip(), 0)).await.ok()?;
+            // Whoever repeats it has not heard the answer: that conversation is dropped and here is another.
+            let did = 500 + known.len() as u32;
+            let answer = format!("<P2P><D2C_C_R><cid>{cid}</cid><did>{did}</did><rsp>0</rsp></D2C_C_R></P2P>");
+            let answer = known.entry(cid).or_insert_with(|| udp::hello(&answer));
+            let _ = own.send_to(answer, from).await;
+            let mut link = udp::Link::new(own, from, did, cid);
+            link.lose = lose;
+            let (here, there) = tokio::io::duplex(1 << 20);
+            let bye = format!("<P2P><D2C_DISC><cid>{cid}</cid><did>{did}</did></D2C_DISC></P2P>");
+            sessions.spawn(async move { link.run(there, &bye).await });
+            let state = state.clone();
+            sessions.spawn(async move { serve(here, state).await.map_err(std::io::Error::other) });
+        }
+    }
+}
+
+async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -> Result<(), Error> {
     let mut buf = BytesMut::new();
     let key = SessionKey::new(NONCE, &state.model.password);
     let sealed = |text: &str| {
@@ -367,8 +411,7 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
         key.encrypt(&mut data);
         data
     };
-    let (read, mut write) = stream.split();
-    let mut read = read;
+    let (mut read, mut write) = tokio::io::split(stream);
     let (to, mut out) = mpsc::channel::<Vec<u8>>(64);
     let mut lives: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut events = None::<broadcast::Receiver<String>>;

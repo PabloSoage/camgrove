@@ -17,6 +17,7 @@ mod ptz;
 mod recordings;
 pub mod settings;
 mod talk;
+mod udp;
 pub mod xml;
 
 pub use adpcm::decode_adpcm;

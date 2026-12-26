@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use garita_baichuan::settings::Switch;
 use garita_baichuan::{Camera, Event, Login, Media, Moment, Quality};
@@ -25,10 +25,15 @@ const SAME: Duration = Duration::from_secs(30);
 const REMEMBERED: usize = 100;
 /// How long to wait for a camera that is just connecting.
 const PATIENCE: Duration = Duration::from_secs(6);
+/// The same for one that has to wake up.
+const WAKING: Duration = Duration::from_secs(15);
+/// A camera with a battery is left alone when nobody has wanted anything of it for this long.
+const REST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 struct Device {
     login: Login,
     state: watch::Receiver<State>,
+    wanted: Arc<Wanted>,
     task: JoinHandle<()>,
 }
 
@@ -38,8 +43,16 @@ impl Drop for Device {
     }
 }
 
+/// When somebody wanted something of a device.
+struct Wanted {
+    last: Mutex<Instant>,
+    now: tokio::sync::Notify,
+}
+
 #[derive(Clone)]
 struct State {
+    /// It has a battery and it rests: it is there if somebody wants it.
+    rests: bool,
     /// Nothing while it is the first time.
     now: Option<Result<Camera, Problem>>,
     names: Vec<String>,
@@ -139,9 +152,11 @@ impl Fleet {
     }
 
     fn watch(&self, device: DeviceConfig) {
-        let (to, state) = watch::channel(State { now: None, names: device.names });
-        let task = tokio::spawn(look_after(Arc::downgrade(&self.0), device.id.clone(), device.login.clone(), to));
-        lock(&self.0.devices).insert(device.id, Device { login: device.login, state, task });
+        let (to, state) = watch::channel(State { rests: false, now: None, names: device.names });
+        let wanted = Arc::new(Wanted { last: Mutex::new(Instant::now()), now: tokio::sync::Notify::new() });
+        let (fleet, who) = (Arc::downgrade(&self.0), wanted.clone());
+        let task = tokio::spawn(look_after(fleet, device.id.clone(), device.login.clone(), to, who));
+        lock(&self.0.devices).insert(device.id, Device { login: device.login, state, wanted, task });
     }
 
     /// Asks for something and waits for it.
@@ -366,7 +381,7 @@ impl Fleet {
             });
             for (channel, name) in state.names.iter().enumerate() {
                 let id = CameraId { device: id.clone(), channel: channel as u8 };
-                home.cameras.push(CameraInfo { id, name: name.clone(), online: camera.is_some() });
+                home.cameras.push(CameraInfo { id, name: name.clone(), online: camera.is_some() || state.rests });
             }
         }
         home
@@ -388,8 +403,15 @@ impl Fleet {
 
     /// The connection with a camera, waiting a little if it is on its way.
     async fn camera(&self, id: &CameraId) -> Result<Camera, Problem> {
-        let mut state = lock(&self.0.devices).get(&id.device).ok_or(Problem::Unknown)?.state.clone();
-        let state = tokio::time::timeout(PATIENCE, state.wait_for(|s| s.now.is_some())).await;
+        let mut state = {
+            let devices = lock(&self.0.devices);
+            let device = devices.get(&id.device).ok_or(Problem::Unknown)?;
+            *lock(&device.wanted.last) = Instant::now();
+            device.wanted.now.notify_one();
+            device.state.clone()
+        };
+        let wait = if state.borrow().rests { WAKING } else { PATIENCE };
+        let state = tokio::time::timeout(wait, state.wait_for(|s| s.now.is_some())).await;
         let state = state.map_err(|_| Problem::Unreachable)?.map_err(|_| Problem::Unknown)?;
         state.now.clone().unwrap_or(Err(Problem::Unreachable))
     }
@@ -621,12 +643,13 @@ async fn names(camera: &Camera) -> Vec<String> {
 }
 
 /// Keeps the connection with a device, for as long as the fleet has it.
-async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::Sender<State>) {
+async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::Sender<State>, wanted: Arc<Wanted>) {
     let tell = |now: Result<Camera, Problem>, names: Option<Vec<String>>| {
         let was = state.borrow().now.as_ref().map(|n| n.as_ref().err().copied());
         let is = now.as_ref().err().copied();
         state.send_modify(|s| {
             s.now = Some(now);
+            s.rests = false;
             if let Some(names) = names {
                 s.names = names;
             }
@@ -653,11 +676,32 @@ async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::
                     };
                     let _ = Fleet(inner).configure(save);
                 }
+                let sleeps = camera.sleeps();
+                // Whoever has waited for it to connect uses it from now.
+                *lock(&wanted.last) = Instant::now();
+                let idle = async {
+                    if !sleeps {
+                        std::future::pending::<()>().await;
+                    }
+                    loop {
+                        let more = REST.saturating_sub(lock(&wanted.last).elapsed());
+                        if more.is_zero() {
+                            return;
+                        }
+                        tokio::time::sleep(more).await;
+                    }
+                };
+                tokio::pin!(idle);
+                let mut rests = false;
                 if let Ok(mut events) = events {
                     loop {
                         let event = tokio::select! {
                             e = events.recv() => e,
                             () = camera.closed() => break,
+                            () = &mut idle => {
+                                rests = true;
+                                break;
+                            }
                         };
                         let Some(inner) = fleet.upgrade() else { return };
                         match event {
@@ -670,7 +714,23 @@ async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::
                         }
                     }
                 } else {
-                    camera.closed().await;
+                    tokio::select! {
+                        () = camera.closed() => {}
+                        () = &mut idle => rests = true,
+                    }
+                }
+                // One with a battery also goes to sleep by itself.
+                if rests || sleeps {
+                    drop(camera);
+                    state.send_modify(|s| (s.now, s.rests) = (None, true));
+                    // The notice may be an old one.
+                    while lock(&wanted.last).elapsed() >= REST {
+                        wanted.now.notified().await;
+                    }
+                    if !rests {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    continue;
                 }
                 tell(Err(Problem::Unreachable), None);
             }
@@ -689,5 +749,33 @@ async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::
             () = tokio::time::sleep(wait) => wait = (wait * 2).min(Duration::from_secs(60)),
             () = inner.again.notified() => wait = Duration::from_secs(1),
         }
+    }
+}
+
+#[cfg(all(test, feature = "mock"))]
+mod battery {
+    use garita_baichuan::mock::{Mock, Model};
+
+    use super::*;
+
+    /// It is only over UDP, at the address of its own that the port asks for.
+    #[tokio::test]
+    async fn a_camera_with_a_battery_rests_and_comes_back() {
+        let mock = Mock::start("127.0.0.1:0", Model::default()).await.unwrap();
+        mock.over_udp("127.0.0.5:2015", None).await.unwrap();
+        let file = std::env::temp_dir().join(random_id());
+        let fleet = Fleet::start(Store::new(&file, None)).unwrap();
+        let login = Login { host: "127.0.0.5".into(), port: 9, user: "admin".into(), password: "secret".into() };
+        assert!(matches!(fleet.ask(Request::AddDevice(login)).await, Response::Ok));
+        let id = fleet.home().cameras[0].id.clone();
+        let resting = |f: &Fleet| lock(&f.0.devices)[&id.device].state.borrow().rests;
+        for _ in 0..2 {
+            assert!(matches!(fleet.ask(Request::Photo(id.clone(), Quality::Sub)).await, Response::Photo(_)));
+            assert!(!resting(&fleet));
+            tokio::time::sleep(REST * 3).await;
+            assert!(resting(&fleet));
+            assert!(fleet.home().cameras[0].online);
+        }
+        std::fs::remove_file(file).unwrap();
     }
 }

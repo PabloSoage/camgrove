@@ -252,3 +252,26 @@ async fn what_has_no_page_of_its_own() {
     camera.set_watch_point(0, true, 90, true).await.unwrap();
     assert_eq!(camera.watch_point(0).await.unwrap(), (true, 90));
 }
+
+/// One of each seven datagrams is lost on its way from the camera, and everything arrives, and in order.
+#[tokio::test]
+async fn over_udp_and_a_bad_network() {
+    let mock = Mock::start("127.0.0.1:0", Model { fps: 60, ..Model::default() }).await.unwrap();
+    for lose in [None, Some(7)] {
+        let port = mock.over_udp("127.0.0.1:0", lose).await.unwrap();
+        let camera = Camera::connect_udp(&login(&mock, "secret"), port).await.unwrap();
+        assert_eq!(camera.device().model, "RLC-MOCK");
+        assert_eq!(camera.snapshot(0, Quality::Main).await.unwrap().len(), 5000);
+        let mut live = camera.live(0, Quality::Main).await.unwrap();
+        let mut pictures = 0;
+        while pictures < 45 {
+            let piece = tokio::time::timeout(Duration::from_secs(5), live.next()).await.unwrap().unwrap();
+            if let Media::Video { key, data, .. } = piece {
+                assert_eq!(data.len(), if key { 60_000 } else { 4_000 });
+                pictures += 1;
+            }
+        }
+        drop(live);
+        assert!(matches!(Camera::connect_udp(&login(&mock, "other"), port).await, Err(Error::Login)));
+    }
+}

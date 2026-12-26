@@ -6,7 +6,8 @@ use std::time::Duration;
 use garita_baichuan::Camera;
 use tokio::task::JoinSet;
 
-/// The addresses of the cameras in the same /24 network. It takes about two seconds.
+/// The addresses of the cameras in the same /24 network. It takes about two seconds. Those with a battery
+/// answer only over UDP, and if they are awake.
 pub async fn discover() -> Vec<String> {
     let Some(own) = own_address() else { return Vec::new() };
     let [a, b, c, me] = own.octets();
@@ -15,8 +16,11 @@ pub async fn discover() -> Vec<String> {
         let address = Ipv4Addr::new(a, b, c, d);
         asked.spawn(async move { Camera::answers((address, 9000), Duration::from_secs(2)).await.then_some(address) });
     }
-    let mut found: Vec<_> = asked.join_all().await.into_iter().flatten().collect();
+    let called = Camera::call(Ipv4Addr::new(a, b, c, 255), Duration::from_secs(2));
+    let (asked, mut found) = tokio::join!(asked.join_all(), called);
+    found.extend(asked.into_iter().flatten());
     found.sort();
+    found.dedup();
     found.iter().map(Ipv4Addr::to_string).collect()
 }
 
