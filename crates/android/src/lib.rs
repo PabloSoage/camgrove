@@ -15,7 +15,7 @@ use std::time::Duration;
 use garita_core::{CameraId, Home, Moment, Mp4, News, Pairing, Problem, Quality, Request, Response, Store, Talking};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString};
-use jni::sys::{jboolean, jint, jlong, jstring};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
 use player::{Player, Source};
 use tokio::runtime::Runtime;
@@ -155,6 +155,15 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_hub(mut env: JNIEnv, 
     let store = lock(&APP).as_ref().map(|a| a.store.clone());
     let link = store.and_then(|s| s.load().ok()?.hub?.parse::<Pairing>().ok());
     give(&mut env, link.map(|l| l.address))
+}
+
+/// The squares of a QR, in rows: 1 is dark.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_qr(mut env: JNIEnv, _: JClass, s: JString) -> jbyteArray {
+    let code = text(&mut env, &s).and_then(|t| qrcode::QrCode::with_error_correction_level(t, qrcode::EcLevel::L).ok());
+    let squares: Option<Vec<u8>> =
+        code.map(|c| c.into_colors().into_iter().map(|c| u8::from(c == qrcode::Color::Dark)).collect());
+    squares.and_then(|s| env.byte_array_from_slice(&s).ok()).map_or(std::ptr::null_mut(), |a| a.into_raw())
 }
 
 /// The network is another: looks at once whether everything is still there.

@@ -1,0 +1,167 @@
+package io.github.pablosoage.garita
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import io.github.pablosoage.garita.ui.AddCameraScreen
+import io.github.pablosoage.garita.ui.AlertModesScreen
+import io.github.pablosoage.garita.ui.AlertsTab
+import io.github.pablosoage.garita.ui.CameraSettingsScreen
+import io.github.pablosoage.garita.ui.Confirm
+import io.github.pablosoage.garita.ui.GroupScreen
+import io.github.pablosoage.garita.ui.GuardScreen
+import io.github.pablosoage.garita.ui.HomeTab
+import io.github.pablosoage.garita.ui.HubScreen
+import io.github.pablosoage.garita.ui.LiveScreen
+import io.github.pablosoage.garita.ui.LockScreen
+import io.github.pablosoage.garita.ui.ModeScreen
+import io.github.pablosoage.garita.ui.Navigation
+import io.github.pablosoage.garita.ui.Place
+import io.github.pablosoage.garita.ui.RecordedScreen
+import io.github.pablosoage.garita.ui.RecordingsScreen
+import io.github.pablosoage.garita.ui.SettingsTab
+import io.github.pablosoage.garita.ui.Theme
+import io.github.pablosoage.garita.ui.useHub
+import io.github.pablosoage.garita.update.AppUpdate
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var link by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) take(intent)
+        if (Build.VERSION.SDK_INT >= 33 && AlertService.on) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        AppUpdate.checkOnStart(this)
+        setContent {
+            Theme {
+                if (Lock.closed) {
+                    LockScreen()
+                    return@Theme
+                }
+                Screens()
+                // A link may come from anybody: it is asked before the cameras are changed for those of others.
+                link?.let { l ->
+                    Confirm(
+                        stringResource(R.string.hub_ask, l.removePrefix("garita://").substringBefore('/')),
+                        stringResource(R.string.use_a_hub), { link = null },
+                    ) { Home.scope.launch { useHub(this@MainActivity, l) } }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Lock.seen(this)
+        AlertService.update(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Lock.left()
+    }
+
+    private fun take(intent: Intent) {
+        intent.data?.takeIf { it.scheme == "garita" }?.let { link = it.toString() }
+        intent.getStringExtra(CAMERA)?.let {
+            Alerts.dismiss(this, it)
+            Navigation.only(Place.Live(it))
+        }
+    }
+
+    companion object {
+        private const val CAMERA = "camera"
+
+        fun live(context: Context, camera: String): Intent = Intent(context, MainActivity::class.java)
+            .putExtra(CAMERA, camera).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+}
+
+@Composable
+private fun Screens() {
+    BackHandler(Navigation.stack.size > 1) { Navigation.back() }
+    val here = Navigation.here
+    // What a screen remembers does not go to the next one.
+    key(here) {
+        when (here) {
+            Place.Main -> Tabs()
+            is Place.Live -> LiveScreen(here.camera)
+            is Place.Recorded -> RecordedScreen(here.camera, here.start, here.end)
+            is Place.Recordings -> RecordingsScreen(here.camera)
+            is Place.CameraSettings -> CameraSettingsScreen(here.camera)
+            Place.AddCamera -> AddCameraScreen()
+            is Place.Groups -> GroupScreen(here.name)
+            is Place.Mode -> ModeScreen(here.name)
+            is Place.Guard -> GuardScreen(here.name)
+            Place.AlertModes -> AlertModesScreen()
+            Place.Hub -> HubScreen()
+        }
+    }
+}
+
+@Composable
+private fun Tabs() {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    BackHandler(tab != 0) { tab = 0 }
+    val context = LocalContext.current
+    val cameras = Home.info.cameras.size
+    LaunchedEffect(cameras) { AlertService.update(context) }
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                listOf(
+                    Icons.Rounded.Videocam to R.string.cameras,
+                    Icons.Rounded.Notifications to R.string.alerts,
+                    Icons.Rounded.Settings to R.string.settings,
+                ).forEachIndexed { i, (icon, name) ->
+                    NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(stringResource(name)) })
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding)) {
+            when (tab) {
+                0 -> HomeTab()
+                1 -> AlertsTab()
+                else -> SettingsTab()
+            }
+        }
+    }
+}
