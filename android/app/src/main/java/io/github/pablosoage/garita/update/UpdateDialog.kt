@@ -39,6 +39,7 @@ private sealed interface Download {
 @Composable
 fun UpdateDialog(update: Releases.Update, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val failed = stringResource(R.string.download_failed)
     var state by remember { mutableStateOf<Download>(Download.Idle) }
     val running = state is Download.Running
 
@@ -125,7 +126,7 @@ fun UpdateDialog(update: Releases.Update, onDismiss: () -> Unit) {
                             try {
                                 install(AppUpdate.download(context, apk) { state = Download.Running(it) })
                             } catch (e: Exception) {
-                                state = Download.Failed(e.message ?: context.getString(R.string.download_failed))
+                                state = Download.Failed(e.message ?: failed)
                             }
                         }
                     },

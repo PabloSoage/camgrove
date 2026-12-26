@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -125,10 +126,11 @@ fun RecordingsScreen(camera: String) = Page(stringResource(R.string.recordings) 
         }
     }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        val locale = LocalConfiguration.current.locales[0]
         IconButton({ day = month.minusMonths(1).atEndOfMonth().toString() }) { Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.previous)) }
         Text(
-            month.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault())
-                .replaceFirstChar { it.titlecase(Locale.getDefault()) } + " " + month.year,
+            month.month.getDisplayName(TextStyle.FULL_STANDALONE, locale)
+                .replaceFirstChar { it.titlecase(locale) } + " " + month.year,
             style = MaterialTheme.typography.titleMedium,
         )
         IconButton({ day = month.plusMonths(1).atDay(1).toString() }, enabled = month < YearMonth.now()) {
@@ -256,7 +258,7 @@ fun RecordedScreen(camera: String, start: String, end: String) {
                             clip.end(Native.clip(camera, "$start/$end", true, clip.descriptor()) == null)
                         }
                         saving = false
-                        context.say(context.getString(if (good) R.string.saved else R.string.not_saved))
+                        context.say(if (good) R.string.saved else R.string.not_saved)
                     }
                 },
                 enabled = !saving,

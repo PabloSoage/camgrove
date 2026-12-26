@@ -185,13 +185,13 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     LaunchedEffect(look) {
         val answer = Home.ask(request("settings", camera))
         settings = (answer.value as? JSONArray)?.takeIf { answer.kind == "settings" }?.objects()?.map(Setting::parse).orEmpty()
-        answer.problem?.let { context.say(context.getString(Names.problem(it))) }
+        answer.problem?.let { context.say(Names.problem(it)) }
     }
     fun set(s: Setting, value: String) {
         settings = settings?.map { if (it.id == s.id) it.copy(value = value) else it }
         Home.scope.launch {
             Home.ask(request("set", camera, s.id, value)).problem?.let {
-                context.say(context.getString(Names.problem(it)))
+                context.say(Names.problem(it))
                 look++
             }
         }
@@ -213,7 +213,7 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     var asked by remember { mutableStateOf<Pair<Int, () -> Unit>?>(null) }
     fun maintain(what: String) = Home.scope.launch {
         val problem = Home.ask(request("maintain", here.device, what)).problem
-        context.say(context.getString(problem?.let { Names.problem(it) } ?: R.string.done))
+        context.say(problem?.let { Names.problem(it) } ?: R.string.done)
     }
     Section(device?.let { "${it.model} · ${it.firmware}" }) {
         Line(stringResource(R.string.set_clock), onClick = { maintain("set_clock") })
@@ -291,7 +291,7 @@ private fun Qualities(camera: String) {
             val whole = best.copy(codec = e.codec, audio = e.audio)
             now = now + (which to whole)
             Home.scope.launch {
-                Home.ask(request("set_quality", camera, which, whole.json())).problem?.let { context.say(context.getString(Names.problem(it))) }
+                Home.ask(request("set_quality", camera, which, whole.json())).problem?.let { context.say(Names.problem(it)) }
                 look++
             }
         }

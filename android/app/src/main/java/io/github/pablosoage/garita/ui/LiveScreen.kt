@@ -282,7 +282,7 @@ fun LiveScreen(camera: String) {
             ) {
                 val sirens = Home.sirenSince
                 val sounding = sirens != null && System.currentTimeMillis() - sirens < 180_000
-                BigButton(if (sound) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff, R.string.sound, sound) {
+                BigButton(if (sound) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff, R.string.sound, on = sound) {
                     sound = !sound
                 }
                 TalkButton(camera) { talking -> if (talking) sound = true }
@@ -293,7 +293,7 @@ fun LiveScreen(camera: String) {
                         context.say(if (good) saved else notSaved)
                     }
                 }
-                BigButton(Icons.Rounded.FiberManualRecord, R.string.record_here, saving != null) {
+                BigButton(Icons.Rounded.FiberManualRecord, R.string.record_here, on = saving != null) {
                     if (saving != null) {
                         endSaving()
                     } else {
@@ -308,25 +308,25 @@ fun LiveScreen(camera: String) {
                         }
                     }
                 }
-                BigButton(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, R.string.siren, sounding, Color(0xffb3261e)) {
+                BigButton(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, R.string.siren, on = sounding, color = Color(0xffb3261e)) {
                     Home.scope.launch {
                         context.sayProblems(Home.act(Actions.SIREN, !sounding, Target.These(listOf(camera))))
                     }
                 }
-                BigButton(Icons.Rounded.Lightbulb, R.string.light, light) {
+                BigButton(Icons.Rounded.Lightbulb, R.string.light, on = light) {
                     light = !light
                     Home.scope.launch {
                         context.sayProblems(Home.act(Actions.SPOTLIGHT, light, Target.These(listOf(camera))))
                     }
                 }
-                BigButton(Icons.Rounded.OpenWith, R.string.move, moving) { moving = !moving }
-                BigButton(Icons.Rounded.Headphones, R.string.listen_only, Listening.camera == camera) {
+                BigButton(Icons.Rounded.OpenWith, R.string.move, on = moving) { moving = !moving }
+                BigButton(Icons.Rounded.Headphones, R.string.listen_only, on = Listening.camera == camera) {
                     if (Listening.camera == camera) {
                         Listening.stop()
                     } else {
                         sound = false
                         Listening.start(context, camera)
-                        context.say(context.getString(R.string.listening_detail))
+                        context.say(R.string.listening_detail)
                     }
                 }
             }
@@ -348,9 +348,9 @@ fun LiveScreen(camera: String) {
 private fun BigButton(
     icon: ImageVector,
     text: Int,
+    modifier: Modifier = Modifier,
     on: Boolean = false,
     color: Color = MaterialTheme.colorScheme.primary,
-    modifier: Modifier = Modifier,
     onClick: (() -> Unit)?,
 ) = Column(Modifier.widthIn(min = 76.dp, max = 92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     val back = if (on) color else MaterialTheme.colorScheme.surfaceContainerHighest
@@ -373,13 +373,13 @@ private fun TalkButton(camera: String, onTalk: (Boolean) -> Unit) {
         talk = Talk(camera) { good ->
             Home.scope.launch {
                 talk = null
-                if (!good) context.say(context.getString(R.string.cannot_talk))
+                if (!good) context.say(R.string.cannot_talk)
             }
         }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) begin() }
     DisposableEffect(camera) { onDispose { talk?.end() } }
-    BigButton(Icons.Rounded.Mic, if (talk == null) R.string.talk else R.string.talking, talk != null) {
+    BigButton(Icons.Rounded.Mic, if (talk == null) R.string.talk else R.string.talking, on = talk != null) {
         when {
             talk != null -> talk?.end()
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> begin()
@@ -401,7 +401,7 @@ private fun Movement(camera: String) {
         if (answer.kind == "zoom") value = (answer.value as JSONArray).let { a -> IntArray(3) { a.getInt(it) } }
     }
     fun turn(to: String) = Home.scope.launch {
-        Home.ask(request("turn", camera, to, 32)).problem?.let { if (to != "stop") context.say(context.getString(Names.problem(it))) }
+        Home.ask(request("turn", camera, to, 32)).problem?.let { if (to != "stop") context.say(Names.problem(it)) }
     }
     val arrow = @Composable { icon: ImageVector, to: String ->
         Surface(

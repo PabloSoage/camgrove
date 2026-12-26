@@ -2,6 +2,7 @@ package io.github.pablosoage.garita.ui
 
 import android.content.Context
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +99,8 @@ object Navigation {
         go(to)
     }
 }
+
+fun Context.say(@StringRes text: Int) = say(getString(text))
 
 fun Context.say(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 

@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import androidx.core.graphics.scale
 import kotlinx.coroutines.launch
 
 /** How the phone says that a camera saw something. */
@@ -162,7 +163,7 @@ object Alerts {
     private fun square(photo: Bitmap): Bitmap {
         val side = minOf(photo.width, photo.height)
         val cut = Bitmap.createBitmap(photo, (photo.width - side) / 2, (photo.height - side) / 2, side, side)
-        return Bitmap.createScaledBitmap(cut, 256, 256, true)
+        return cut.scale(256, 256)
     }
 
     private fun ring(context: Context, alert: Alert) = main.post {

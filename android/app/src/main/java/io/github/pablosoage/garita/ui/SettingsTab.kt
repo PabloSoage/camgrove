@@ -292,7 +292,7 @@ fun AddCameraScreen() = Page(stringResource(R.string.add_camera)) {
                 Home.refresh()
                 adding = false
                 if (problem != null) {
-                    context.say(context.getString(Names.problem(problem)))
+                    context.say(Names.problem(problem))
                 } else {
                     AlertService.update(context)
                     Navigation.back()
@@ -347,7 +347,7 @@ fun HubScreen() = Page(stringResource(R.string.hub)) {
             Home.scope.launch {
                 val answer = Home.ask(request("pair", JSONObject().put("name", name).put("address", hub)))
                 shared = answer.value as? String
-                answer.problem?.let { shared = null; context.say(context.getString(Names.problem(it))) }
+                answer.problem?.let { shared = null; context.say(Names.problem(it)) }
                 look++
             }
         }
@@ -382,5 +382,5 @@ private fun Share(link: String) {
 suspend fun useHub(context: Context, link: String) {
     val problem = Home.useHub(link)
     AlertService.update(context)
-    if (problem != null) context.say(context.getString(R.string.bad_link)) else Navigation.only(Place.Main)
+    if (problem != null) context.say(R.string.bad_link) else Navigation.only(Place.Main)
 }

@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Garita</string>
     <string name="back">Back</string>
     <string name="all">All</string>
@@ -86,7 +86,8 @@
     <string name="move">Move</string>
     <string name="listen_only">Only listen</string>
     <string name="save_place">Remember this place</string>
-    <string name="saving">Saving…</string>
+    <!-- Of the desktop program, which takes its texts from here. -->
+    <string name="saving" tools:ignore="UnusedResources">Saving…</string>
     <string name="saved">Saved in the gallery</string>
     <string name="not_saved">It could not be saved</string>
     <string name="undecodable">This device cannot show this quality: use the fluent one</string>
