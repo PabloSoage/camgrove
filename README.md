@@ -1,27 +1,83 @@
+<p align="center"><img src="assets/logo/garita.svg" width="112" alt=""></p>
+
 # garita
 
-A light client for Reolink cameras, written in Rust. It is meant for phones that are no longer new, and for people who
-want the siren, the e-mail alerts and the live picture one tap away.
+A light client for Reolink cameras, written in Rust, for Android, Windows and Linux. It is meant for phones that are no
+longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
 
-> **Early work.** What exists today is the library that talks with the cameras, tested against a simulated camera and not
-> yet against a real one. There is no app to install yet.
+> **Not yet tried with a real camera.** Everything below is tested, by programs and by hand, against simulated cameras
+> that speak the same protocol. There are no releases yet: it has to be built.
 
-## What works
+## What it does
 
-`crates/baichuan` speaks the cameras' own protocol (TCP port 9000) over a single connection:
+**Everything at once.** Siren, spotlight, e-mail alerts, siren on alarm, recording and privacy are turned on or off in all
+the cameras with one tap, or in a group of them. A camera can be left out of any of these. A *mode* does several of them
+together ("Night"), and a *guard* does them by itself: when somebody is seen at the gate at night, light up the yard.
 
-- login, name, model and firmware;
-- live video (H.264 and H.265) and audio, main and small stream, without recording anything;
-- photos;
-- events as they happen: motion, people, vehicles, animals, the bell;
-- siren, spotlight, and turning e-mail, notifications, recording and siren-on-alarm on and off;
-- how each stream is really set: resolution, pictures per second, bitrate and codec.
+**Live.** H.264 and H.265 decoded by the phone, with sound, without recording anything, and saying what the video *really*
+is: size, pictures per second and bitrate, measured and not declared. Photo, recording in the phone, talking through the
+camera, moving it, zoom, places it remembers.
+
+**Alerts without a cloud.** With the photo, as a notification or as a phone call that fills the screen of a locked phone;
+each camera can have its own way. They are kept encrypted in the phone.
+
+**Recordings** of the camera's card or disk: by day, with what was seen, forwards at up to 8×, saved as MP4.
+
+**All the settings** in one page for each camera, and an advanced editor for everything else that the camera keeps: mail
+server, FTP, schedules painted over a week, detection zones painted over the picture, timelapse, patrols, chimes, scenes.
+
+**A lock** with fingerprint, face or PIN, off by default.
+
+| | Android 10+ | Windows, Linux | Terminal |
+|---|:-:|:-:|:-:|
+| Siren, switches, groups, modes, guards | ✓ | ✓ | ✓ (no guards) |
+| Live video and sound | ✓ | ✓ | measures it |
+| Talking | ✓ | ✓ | |
+| Alerts | ✓ | ✓ | ✓ |
+| Recordings | ✓ | ✓ | ✓ |
+| Settings | ✓ | ✓ | ✓ (not the advanced ones) |
+| Being the hub | | | ✓ |
+
+## The hub: from outside, without opening the cameras
+
+    garita hub --pair "Ana's phone"
+
+It runs in any computer that is always on, holds the only connection with each camera, and prints a QR code that the app
+scans. Phones talk only with it, over TLS 1.3 with the hybrid post-quantum key exchange X25519MLKEM768 and nothing older;
+each phone has its own key, which can be taken away. One port is opened in the router, the hub's, and never those of the
+cameras. However many look, each camera sends its video once.
+
+## What it does not do
+
+- Remote access through Reolink's own servers (by the camera's UID). The hub is for that.
+- Alerts from a camera with a battery while it sleeps: it would have to stay connected, and the battery would last days.
+  Its own e-mail alerts do work, and garita configures them.
+- Cameras tied to a Reolink account that refuse a local user.
 
 ## Building
 
-    cargo test --workspace
-
 Rust 1.95 or later.
+
+    cargo test --workspace --exclude garita-desktop     # library, hub and terminal
+    cargo run -p garita -- demo                         # two simulated cameras, to try the apps
+
+- **Android**: Android SDK and NDK, JDK 21, `cargo install cargo-ndk`; then `./gradlew :app:assembleDebug` in `android`.
+- **Windows**: `scripts\build-windows.ps1` builds FFmpeg with vcpkg the first time, and links it in.
+- **Linux**: `libasound2-dev libclang-dev libavcodec-dev libavutil-dev pkg-config`, then `cargo build -p garita-desktop`.
+
+## How it is made
+
+| | |
+|---|---|
+| `crates/baichuan` | The protocol of the cameras, over TCP and UDP, and the simulated camera |
+| `crates/core` | The home: many cameras, groups, alerts, the hub and its encryption |
+| `crates/cli` | The terminal program, which is also the hub |
+| `crates/desktop` | The program for Windows and Linux: egui, and FFmpeg to decode |
+| `crates/android`, `android` | The app: Rust below, Jetpack Compose above, the decoder of the phone |
+
+## Security
+
+See [SECURITY.md](SECURITY.md), which also says how to tell about a problem in private.
 
 ## Thanks
 

@@ -6,8 +6,15 @@ version gets corrections.
 
 ## What to expect
 
-- Reolink cameras speak a protocol of their own with weak encryption: a fixed key for the login, then AES-128 with a fixed
-  start and a key made from the password with MD5. garita cannot change what the camera speaks. **Do not open port 9000 of a
-  camera to the internet.**
+- **Between the cameras and garita**: a protocol of Reolink's own with weak encryption, a fixed key for the login and then
+  AES-128 with a fixed start and a key made from the password with MD5. garita cannot change what the camera speaks. **Do
+  not open the ports of a camera to the internet.**
+- **Between the hub and the apps**: TLS 1.3 only, with X25519MLKEM768 only, for everything: orders, alerts, video and
+  voice. The app accepts one certificate, the one whose fingerprint was in the pairing code. Each phone has a random key of
+  256 bits, of which the hub keeps only a hash. The pairing code is a secret: whoever has it enters.
+- **In the phone**: passwords of the cameras, keys and alerts are encrypted with a key that the Android Keystore holds, and
+  left out of the backups. The lock hides the app from whoever holds the phone unlocked; it is not another encryption.
+- **In a computer**: the file with the settings has the passwords of the cameras, and is protected by the permissions of
+  the user's folder.
 - `cargo deny` looks for known vulnerabilities in the libraries at every change and every week, and the actions of the
   workflows are fixed to one commit.
