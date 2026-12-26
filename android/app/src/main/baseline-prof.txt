@@ -1,0 +1,3 @@
+# What the phone compiles when it installs the app: all of ours, which is little. The libraries bring theirs.
+HSPLio/github/pablosoage/garita/**->**(**)**
+Lio/github/pablosoage/garita/**;

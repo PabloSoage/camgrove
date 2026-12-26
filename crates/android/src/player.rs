@@ -1,5 +1,6 @@
 //! A live view: a thread that takes what arrives, decodes it with the hardware and shows it at once.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::BufWriter;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -8,14 +9,14 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use garita_core::{CameraId, Home, Measured, Media, Meter, Moment, Mp4, Problem, Quality, VideoCodec};
-use ndk::media::media_codec::{
-    DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection,
-};
+use ndk::media::media_codec::{AsyncNotifyCallback, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
 use serde::Serialize;
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::time::Instant;
 
 use crate::lock;
 use crate::sound::Sound;
@@ -166,7 +167,7 @@ async fn play(shared: &Shared, home: &Home, source: &Source, window: Option<&Nat
 /// When each picture of a recording has to be seen.
 struct Pace {
     /// The time of the last picture, in the recording and here.
-    last: Option<(u32, tokio::time::Instant)>,
+    last: Option<(u32, Instant)>,
     /// Microseconds since the start.
     at: u64,
 }
@@ -178,7 +179,7 @@ impl Pace {
             held = true;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let now = tokio::time::Instant::now();
+        let now = Instant::now();
         let due = match self.last {
             Some((then, when)) => {
                 // A jump of the clock is a hole between two files.
@@ -208,32 +209,38 @@ async fn show(
     let mut size = (1920, 1080);
     let mut decoder: Option<Decoder> = None;
     let mut sound: Option<Sound> = None;
+    let mut silence = Instant::now() + SILENCE;
     loop {
-        // While the decoder has something, its pictures are awaited too.
-        let busy = decoder.as_ref().is_some_and(|d| d.inside > 0);
-        let wait = if busy { Duration::from_millis(4) } else { SILENCE };
-        let piece = match tokio::time::timeout(wait, live.recv()).await {
-            Ok(Some(p)) => p,
-            Ok(None) => return,
-            Err(_) if busy => {
-                if let Some(d) = &mut decoder {
-                    d.show();
-                    // It keeps some for itself: do not go on asking for them.
-                    d.asked += 1;
-                    if d.asked > 25 {
-                        d.inside = 0;
-                    }
+        let piece = tokio::select! {
+            piece = live.recv() => match piece {
+                Some(p) => p,
+                None => return,
+            },
+            ready = ready(&mut decoder) => {
+                if !decoder.as_mut().is_some_and(|d| d.take(ready)) {
+                    decoder = None;
                 }
                 continue;
             }
-            Err(_) => return,
+            () = tokio::time::sleep_until(silence) => return,
         };
+        silence = Instant::now() + SILENCE;
         meter.see(&piece);
         if let (Some(p), Media::Video { micros, .. }) = (&mut pace, &piece) {
-            if let Some(d) = &mut decoder {
-                d.show();
+            let turn = p.wait(shared, *micros);
+            tokio::pin!(turn);
+            loop {
+                tokio::select! {
+                    () = &mut turn => break,
+                    ready = ready(&mut decoder) => {
+                        if !decoder.as_mut().is_some_and(|d| d.take(ready)) {
+                            decoder = None;
+                        }
+                    }
+                }
             }
-            p.wait(shared, *micros).await;
+            // A pause is not silence.
+            silence = Instant::now() + SILENCE;
         }
         if let Some(file) = &mut *lock(&shared.file) {
             // The size is only said at the start.
@@ -245,9 +252,10 @@ async fn show(
         match &piece {
             Media::Info { width, height, .. } => size = (*width, *height),
             Media::Video { codec, key, micros, data } => {
-                let mut state = lock(&shared.state);
-                (state.playing, state.problem, state.measured) = (true, None, meter.measured());
-                drop(state);
+                {
+                    let mut state = lock(&shared.state);
+                    (state.playing, state.problem, state.measured) = (true, None, meter.measured());
+                }
                 let Some(window) = window else { continue };
                 if *key && decoder.as_ref().is_none_or(|d| (d.codec, d.size) != (*codec, size)) {
                     // The old one first: two cannot have the same window.
@@ -255,7 +263,9 @@ async fn show(
                     decoder = Decoder::new(*codec, size, window);
                     lock(&shared.state).undecodable = decoder.is_none();
                 }
-                if decoder.as_mut().is_some_and(|d| !d.decode(data, *micros, *key)) {
+                if let Some(d) = &mut decoder
+                    && !d.decode(data, *micros, *key).await
+                {
                     decoder = None;
                 }
             }
@@ -271,13 +281,28 @@ async fn show(
     }
 }
 
+/// What a decoder says. Nobody has to ask it: that would keep the phone awake.
+enum Ready {
+    Place(usize),
+    Picture(usize),
+    Broken,
+}
+
+async fn ready(decoder: &mut Option<Decoder>) -> Ready {
+    match decoder {
+        Some(d) => d.says.recv().await.unwrap_or(Ready::Broken),
+        None => std::future::pending().await,
+    }
+}
+
 struct Decoder {
     codec: VideoCodec,
     size: (u32, u32),
     media: MediaCodec,
-    /// Pictures that went in and have not come out.
-    inside: u32,
-    asked: u32,
+    /// What it says, in its own thread.
+    says: UnboundedReceiver<Ready>,
+    /// The places where the next pictures can go.
+    free: VecDeque<usize>,
     /// One was left out: the next ones are of no use until a whole one.
     until_key: bool,
 }
@@ -289,7 +314,7 @@ impl Decoder {
             VideoCodec::H265 => "video/hevc",
         };
         // Some decoders do not accept that they are asked to hurry.
-        let media = [true, false].into_iter().find_map(|hurry| {
+        let (media, says) = [true, false].into_iter().find_map(|hurry| {
             let mut format = MediaFormat::new();
             format.set_str("mime", mime);
             format.set_i32("width", size.0 as i32);
@@ -298,53 +323,64 @@ impl Decoder {
                 format.set_i32("low-latency", 1);
                 format.set_i32("priority", 0);
             }
-            let media = MediaCodec::from_decoder_type(mime)?;
+            let mut media = MediaCodec::from_decoder_type(mime)?;
+            let (place, says) = unbounded_channel();
+            let (picture, broken) = (place.clone(), place.clone());
+            let tell = AsyncNotifyCallback {
+                on_input_available: Some(Box::new(move |i| drop(place.send(Ready::Place(i))))),
+                on_output_available: Some(Box::new(move |i, _| drop(picture.send(Ready::Picture(i))))),
+                on_format_changed: None,
+                on_error: Some(Box::new(move |_, code, _| {
+                    if !code.is_transient() {
+                        let _ = broken.send(Ready::Broken);
+                    }
+                })),
+            };
+            media.set_async_notify_callback(Some(tell)).ok()?;
             media.configure(&format, Some(window), MediaCodecDirection::Decoder).ok()?;
             media.start().ok()?;
-            Some(media)
+            Some((media, says))
         })?;
-        Some(Self { codec, size, media, inside: 0, asked: 0, until_key: true })
+        Some(Self { codec, size, media, says, free: VecDeque::new(), until_key: true })
     }
 
     /// False if the decoder is broken and another is needed.
-    fn decode(&mut self, data: &[u8], micros: u32, key: bool) -> bool {
+    async fn decode(&mut self, data: &[u8], micros: u32, key: bool) -> bool {
         if self.until_key && !key {
             return true;
         }
-        self.show();
-        match self.media.dequeue_input_buffer(Duration::from_millis(20)) {
-            Ok(DequeuedInputBufferResult::Buffer(mut buffer)) => {
-                let to = buffer.buffer_mut();
-                // Bigger than what the decoder was ready for: it goes in empty.
-                let len = if data.len() <= to.len() { data.len() } else { 0 };
-                for (to, from) in to[..len].iter_mut().zip(data) {
-                    to.write(*from);
+        let until = Instant::now() + Duration::from_millis(20);
+        while self.free.is_empty() {
+            match tokio::time::timeout_at(until, self.says.recv()).await {
+                Ok(ready) => {
+                    if !self.take(ready.unwrap_or(Ready::Broken)) {
+                        return false;
+                    }
                 }
-                self.until_key = len == 0;
-                if self.media.queue_input_buffer(buffer, 0, len, u64::from(micros), 0).is_err() {
-                    return false;
+                Err(_) => {
+                    self.until_key = true;
+                    return true;
                 }
-                self.inside += 1;
-                self.asked = 0;
             }
-            Ok(DequeuedInputBufferResult::TryAgainLater) => self.until_key = true,
-            Err(_) => return false,
         }
-        self.show();
-        true
+        let Some(place) = self.free.pop_front() else { return true };
+        let Some(to) = self.media.input_buffer(place) else { return false };
+        // Bigger than what the decoder was ready for: it goes in empty.
+        let len = if data.len() <= to.len() { data.len() } else { 0 };
+        for (to, from) in to[..len].iter_mut().zip(data) {
+            to.write(*from);
+        }
+        self.until_key = len == 0;
+        self.media.queue_input_buffer_by_index(place, 0, len, u64::from(micros), 0).is_ok()
     }
 
-    /// Puts on the screen what is ready, without waiting for its time: it is live.
-    fn show(&mut self) {
-        while let Ok(out) = self.media.dequeue_output_buffer(Duration::ZERO) {
-            match out {
-                DequeuedOutputBufferInfoResult::Buffer(b) => {
-                    let _ = self.media.release_output_buffer(b, true);
-                    self.inside = self.inside.saturating_sub(1);
-                }
-                DequeuedOutputBufferInfoResult::TryAgainLater => return,
-                _ => {}
-            }
+    /// Pictures go to the screen at once: it is live. False if it is broken.
+    fn take(&mut self, ready: Ready) -> bool {
+        match ready {
+            Ready::Place(i) => self.free.push_back(i),
+            Ready::Picture(i) => drop(self.media.release_output_buffer_by_index(i, true)),
+            Ready::Broken => return false,
         }
+        true
     }
 }
