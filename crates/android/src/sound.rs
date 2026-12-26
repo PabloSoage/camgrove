@@ -76,7 +76,7 @@ impl Sound {
                 DequeuedOutputBufferInfoResult::Buffer(b) => {
                     let (from, len) = (b.info().offset() as usize, b.info().size() as usize);
                     let data = b.buffer().get(from..from + len).unwrap_or_default();
-                    ready.extend(data.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])));
+                    ready.extend(data.as_chunks().0.iter().map(|s| i16::from_le_bytes(*s)));
                     let _ = codec.release_output_buffer(b, false);
                 }
                 DequeuedOutputBufferInfoResult::TryAgainLater => break,

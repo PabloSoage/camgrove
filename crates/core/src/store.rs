@@ -8,7 +8,7 @@ use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use garita_baichuan::Login;
 use serde::{Deserialize, Serialize};
 
-use crate::{Action, CameraId};
+use crate::{Action, CameraId, Guard, Step};
 
 /// Everything that is remembered.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -20,6 +20,10 @@ pub struct Config {
     pub groups: BTreeMap<String, Vec<CameraId>>,
     /// What is left out of each action.
     pub left_out: BTreeMap<Action, Vec<CameraId>>,
+    /// The modes.
+    pub modes: BTreeMap<String, Vec<Step>>,
+    /// The guards.
+    pub guards: Vec<Guard>,
     /// The phones and computers that a hub lets in.
     pub phones: Vec<Phone>,
     /// The link of the hub to use, in an app.

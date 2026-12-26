@@ -6,6 +6,7 @@ mod discover;
 mod fleet;
 mod hub;
 mod meter;
+mod mp4;
 mod remote;
 mod store;
 mod tls;
@@ -15,13 +16,22 @@ pub use api::*;
 pub use discover::discover;
 pub use fleet::Fleet;
 pub use garita_baichuan as baichuan;
-pub use garita_baichuan::settings::{Encoding, Encodings, Switch};
-pub use garita_baichuan::{Login, Media, Quality, VideoCodec, decode_adpcm};
+pub use garita_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
+pub use garita_baichuan::{Login, Media, Moment, Preset, Quality, Recordings, Turn, VideoCodec, decode_adpcm};
 pub use hub::{Hub, Pairing};
 pub use meter::{Measured, Meter};
+pub use mp4::Mp4;
 pub use remote::Remote;
 pub use store::{Config, DeviceConfig, Phone, Store};
 use tokio::sync::{broadcast, mpsc};
+
+/// A conversation with whoever is in front of a camera.
+pub struct Talking {
+    /// Samples per second that it takes, of one channel.
+    pub rate: u32,
+    /// Where to put the voice. Dropping it hangs up.
+    pub voice: mpsc::Sender<Vec<i16>>,
+}
 
 /// The cameras, wherever they are looked after.
 #[derive(Clone)]
@@ -81,6 +91,26 @@ impl Home {
         match self {
             Self::Here(f) => f.live(camera, quality).await,
             Self::Hub(r) => r.live(camera, quality).await,
+        }
+    }
+    /// A recording, as fast as it is taken, until it ends or the result is dropped.
+    pub async fn play(
+        &self,
+        camera: &CameraId,
+        when: (Moment, Moment),
+        quality: Quality,
+    ) -> Result<mpsc::Receiver<Media>, Problem> {
+        match self {
+            Self::Here(f) => f.play(camera, when, quality).await,
+            Self::Hub(r) => r.play(camera, when, quality).await,
+        }
+    }
+
+    /// Talks through the loudspeaker of a camera.
+    pub async fn talk(&self, camera: &CameraId) -> Result<Talking, Problem> {
+        match self {
+            Self::Here(f) => f.talk(camera).await,
+            Self::Hub(r) => r.talk(camera).await,
         }
     }
 }

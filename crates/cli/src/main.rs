@@ -91,12 +91,63 @@ enum What {
         /// For how many seconds.
         #[arg(long, default_value_t = 5)]
         seconds: u64,
-        /// Also save the video as it comes, without converting it.
+        /// Also save it, without converting it: as MP4, or only the video if the name does not end in `.mp4`.
         #[arg(long)]
         save: Option<PathBuf>,
     },
     /// Say what the cameras see, as it happens.
     Watch,
+    /// Every setting of a camera, or change one.
+    Settings {
+        /// The camera.
+        camera: CameraId,
+        /// Which one.
+        #[arg(requires = "value")]
+        name: Option<String>,
+        /// What to put in it.
+        value: Option<String>,
+    },
+    /// Battery, signal and disk of a camera.
+    Health {
+        /// The camera.
+        camera: CameraId,
+    },
+    /// The days of a month with recordings, or what there is of a day.
+    Recordings {
+        /// The camera.
+        camera: CameraId,
+        /// `2026-12` or `2026-12-26`.
+        date: String,
+    },
+    /// Save a recording of the camera as MP4. The times are of its clock, as in `2026-12-26T18:05:09`.
+    Clip {
+        /// The camera.
+        camera: CameraId,
+        /// From.
+        start: Moment,
+        /// To.
+        end: Moment,
+        /// Where.
+        file: PathBuf,
+        /// The small stream.
+        #[arg(long)]
+        small: bool,
+    },
+    /// Do the steps of a mode.
+    Mode {
+        /// Its name.
+        name: String,
+    },
+    /// Start a device again.
+    Reboot {
+        /// Its identifier, as `list` says.
+        device: String,
+    },
+    /// Put the clock of a device as the one of this computer (or of the hub).
+    Clock {
+        /// Its identifier, as `list` says.
+        device: String,
+    },
     /// Pretend to be some cameras, to try the apps. The password is `secret`.
     Demo {
         /// The first port. The next cameras are in the next ones.
@@ -261,6 +312,40 @@ async fn run(cli: Cli) -> Result {
                 }
             }
         }
+        What::Settings { camera, name: Some(name), value: Some(value) } => {
+            drop(ask(&home, Request::Set(camera, name, value)).await?);
+        }
+        What::Settings { camera, .. } => {
+            if let Response::Settings(all) = ask(&home, Request::Settings(camera)).await? {
+                for s in all {
+                    let can = match s.kind {
+                        Kind::OnOff => "0 or 1".to_owned(),
+                        Kind::Range(from, to) => format!("{from} to {to}"),
+                        Kind::Choice(all) => all.join(", "),
+                        Kind::Text => "text".to_owned(),
+                    };
+                    println!("{}.{} = {}  ({can})", s.section, s.id, s.value);
+                }
+            }
+        }
+        What::Health { camera } => {
+            if let Response::Health(h) = ask(&home, Request::Health(camera)).await? {
+                println!("{h:?}");
+            }
+        }
+        What::Recordings { camera, date } => recordings(&home, camera, &date).await?,
+        What::Clip { camera, start, end, file, small } => {
+            let quality = if small { Quality::Sub } else { Quality::Main };
+            let mut playing = home.play(&camera, (start, end), quality).await?;
+            let mut clip = Mp4::new(std::io::BufWriter::new(std::fs::File::create(file)?));
+            while let Some(piece) = playing.recv().await {
+                clip.push(&piece)?;
+            }
+            clip.finish()?;
+        }
+        What::Mode { name } => done(ask(&home, Request::Mode(name)).await?)?,
+        What::Reboot { device } => drop(ask(&home, Request::Maintain(device, Maintenance::Reboot)).await?),
+        What::Clock { device } => drop(ask(&home, Request::Maintain(device, Maintenance::SetClock)).await?),
         What::Find | What::Demo { .. } => unreachable!("done before"),
     }
     Ok(())
@@ -299,9 +384,32 @@ async fn turn(home: &Home, turn: Turn, on: bool) -> Result {
         (None, c) if !c.is_empty() => Target::These(c),
         _ => Target::All,
     };
-    let Response::Done(done) = ask(home, Request::Do { action: turn.action.into(), on, to }).await? else {
-        return Ok(());
-    };
+    done(ask(home, Request::Do { action: turn.action.into(), on, to }).await?)
+}
+
+async fn recordings(home: &Home, camera: CameraId, date: &str) -> Result {
+    let parts: Vec<u16> = date.split('-').map(str::parse).collect::<std::result::Result<_, _>>()?;
+    let small = |n: u16| u8::try_from(n);
+    match parts[..] {
+        [y, m] => {
+            if let Response::Days(days) = ask(home, Request::Days(camera, y, small(m)?)).await? {
+                println!("{}", days.iter().map(u8::to_string).collect::<Vec<_>>().join(" "));
+            }
+        }
+        [y, m, d] => {
+            let request = Request::Recordings(camera, (y, small(m)?, small(d)?), Quality::Main);
+            if let Response::Recordings(day) = ask(home, request).await? {
+                day.files.iter().for_each(|(a, b)| println!("{a} {b}"));
+                day.events.iter().for_each(|(a, b, seen)| println!("{a} {b} {}", seen.join(", ")));
+            }
+        }
+        _ => return Err("the date is like 2026-12 or 2026-12-26".into()),
+    }
+    Ok(())
+}
+
+fn done(response: Response) -> Result {
+    let Response::Done(done) = response else { return Ok(()) };
     for (id, problem) in &done {
         println!("{id}: {}", problem.map_or_else(|| "done".to_owned(), |p| p.to_string()));
     }
@@ -321,7 +429,10 @@ async fn quality(home: &Home, camera: CameraId, time: Duration, save: Option<Pat
     }
     for (name, quality) in [("main", Quality::Main), ("sub", Quality::Sub)] {
         let mut file = match &save {
-            Some(p) if quality == Quality::Main => Some(std::fs::File::create(p)?),
+            Some(p) if quality == Quality::Main => {
+                let mp4 = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+                Some((mp4, Mp4::new(std::fs::File::create(p)?), std::fs::OpenOptions::new().append(true).open(p)?))
+            }
             _ => None,
         };
         let mut live = home.live(&camera, quality).await?;
@@ -329,9 +440,14 @@ async fn quality(home: &Home, camera: CameraId, time: Duration, save: Option<Pat
         let end = tokio::time::Instant::now() + time;
         while let Ok(Some(piece)) = tokio::time::timeout_at(end, live.recv()).await {
             meter.see(&piece);
-            if let (Some(f), Media::Video { data, .. }) = (&mut file, &piece) {
-                f.write_all(data)?;
+            match (&mut file, &piece) {
+                (Some((true, mp4, _)), _) => mp4.push(&piece)?,
+                (Some((false, _, plain)), Media::Video { data, .. }) => plain.write_all(data)?,
+                _ => {}
             }
+        }
+        if let Some((true, mp4, _)) = file {
+            mp4.finish()?;
         }
         let m = meter.measured();
         let codec = m.codec.map_or_else(|| "nothing".to_owned(), |c| format!("{c:?}"));

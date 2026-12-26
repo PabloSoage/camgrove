@@ -2,7 +2,7 @@
 
 use std::io::{Error, ErrorKind, Result};
 
-use garita_baichuan::Quality;
+use garita_baichuan::{Moment, Quality};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -29,6 +29,9 @@ pub(crate) struct Hello {
 pub(crate) enum Want {
     Control,
     Live(CameraId, Quality),
+    Play(CameraId, (Moment, Moment), Quality),
+    /// The hub says the samples per second, and then only listens.
+    Talk(CameraId),
 }
 
 /// The answer to it.

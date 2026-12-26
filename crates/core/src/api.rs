@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use garita_baichuan::settings::{Encodings, Switch};
-use garita_baichuan::{Error, Login, Quality};
+use garita_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
+use garita_baichuan::{Error, Login, Preset, Quality, Recordings, Turn};
 use serde::{Deserialize, Serialize};
 
 /// One camera: the device it is in, and its channel there. It is written `device/channel`.
@@ -169,6 +169,48 @@ pub enum Request {
     Photo(CameraId, Quality),
     /// How the streams of a camera are set. Answers [`Response::Encodings`].
     Encodings(CameraId),
+    /// The qualities that its streams can have. Answers [`Response::Qualities`].
+    Qualities(CameraId),
+    /// Changes the size, the pictures per second and the bitrate of a stream.
+    SetQuality(CameraId, Quality, Encoding),
+    /// Every setting of a camera. Answers [`Response::Settings`].
+    Settings(CameraId),
+    /// Changes a setting: its name and its value.
+    Set(CameraId, String, String),
+    /// Battery, signal and disk. Answers [`Response::Health`].
+    Health(CameraId),
+    /// Turns the camera, or stops it. The speed goes from 1 to 64.
+    Turn(CameraId, Turn, u8),
+    /// The places it remembers. Answers [`Response::Presets`].
+    Presets(CameraId),
+    /// Goes to one of them.
+    GoTo(CameraId, u8),
+    /// Remembers where it looks now.
+    SavePreset(CameraId, Preset),
+    /// Forgets a place.
+    ForgetPreset(CameraId, u8),
+    /// Where the zoom is. Answers [`Response::Zoom`].
+    Zoom(CameraId),
+    /// Puts the zoom somewhere.
+    SetZoom(CameraId, u32),
+    /// The things it can say by itself. Answers [`Response::Replies`].
+    Replies(CameraId),
+    /// Says one of them.
+    Reply(CameraId, u32),
+    /// The days of a month (year, and month from 1) with recordings. Answers [`Response::Days`].
+    Days(CameraId, u16, u8),
+    /// What there is of a day: year, month and day. Answers [`Response::Recordings`].
+    Recordings(CameraId, (u16, u8, u8), Quality),
+    /// Does something to a whole device.
+    Maintain(String, Maintenance),
+    /// Puts a mode with these steps. Without steps there is no mode.
+    SetMode(String, Vec<Step>),
+    /// Does the steps of a mode. Answers [`Response::Done`].
+    Mode(String),
+    /// Puts a guard, in the place of the one with its name.
+    SetGuard(Guard),
+    /// Takes a guard away.
+    RemoveGuard(String),
     /// The last alerts, newest first. Answers [`Response::Alerts`].
     Alerts,
     /// The photo of an alert. Answers [`Response::Photo`].
@@ -216,6 +258,22 @@ pub enum Response {
     Photo(#[serde(with = "photo")] Vec<u8>),
     /// How the streams are set.
     Encodings(Encodings),
+    /// The qualities that the main stream and the small one can have.
+    Qualities([Vec<Encoding>; 2]),
+    /// The settings of a camera.
+    Settings(Vec<Setting>),
+    /// How a camera is doing.
+    Health(Health),
+    /// The places it remembers.
+    Presets(Vec<Preset>),
+    /// Where the zoom is, and from where to where it goes.
+    Zoom(u32, u32, u32),
+    /// The things it can say.
+    Replies(Vec<(u32, String)>),
+    /// Days of the month.
+    Days(Vec<u8>),
+    /// What there is of a day.
+    Recordings(Recordings),
     /// The last alerts.
     Alerts(Vec<Alert>),
     /// Addresses of cameras.
@@ -237,6 +295,64 @@ pub struct HomeInfo {
     pub groups: BTreeMap<String, Vec<CameraId>>,
     /// What is left out of each action.
     pub left_out: BTreeMap<Action, Vec<CameraId>>,
+    /// The modes.
+    pub modes: BTreeMap<String, Vec<Step>>,
+    /// The guards.
+    pub guards: Vec<Guard>,
+}
+
+/// What can be done to a whole device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Maintenance {
+    /// Start it again.
+    Reboot,
+    /// Put its clock as this one.
+    SetClock,
+    /// Put the new program of its maker.
+    Update,
+}
+
+/// A part of a mode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    /// What to do.
+    pub action: Action,
+    /// On or off.
+    pub on: bool,
+    /// To which cameras.
+    pub to: Target,
+}
+
+/// Does something by itself when a camera sees something: the siren of all when there is somebody at night.
+/// It works while the program that looks after the cameras is running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guard {
+    /// Its name.
+    pub name: String,
+    /// Whether it is watching.
+    pub on: bool,
+    /// Which cameras have to see it.
+    pub cameras: Target,
+    /// What they have to see. Any of these.
+    pub seen: Vec<String>,
+    /// From which minute of the day to which. Nothing is always. It can go over midnight.
+    pub hours: Option<(u16, u16)>,
+    /// What it turns on.
+    pub actions: Vec<Action>,
+    /// Where.
+    pub to: Target,
+}
+
+impl Guard {
+    /// Whether it has something to do with this, at this minute of the day.
+    pub fn minds(&self, seen: &[String], minute: u16) -> bool {
+        let now = self.hours.is_none_or(|(from, to)| match from <= to {
+            true => (from..to).contains(&minute),
+            false => minute >= from || minute < to,
+        });
+        self.on && now && seen.iter().any(|s| self.seen.contains(s))
+    }
 }
 
 /// A device: a camera, or a recorder with many.
@@ -330,5 +446,33 @@ mod photo {
         assert_eq!(text(b"Ma"), r#"{"photo":"TWE="}"#);
         assert_eq!(text(b"M"), r#"{"photo":"TQ=="}"#);
         assert_eq!(text(b""), r#"{"photo":""}"#);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_guard_minds_its_hours() {
+        let mut guard = Guard {
+            name: "Night".into(),
+            on: true,
+            cameras: Target::All,
+            seen: vec!["people".into()],
+            hours: Some((23 * 60, 7 * 60)),
+            actions: vec![Action::Siren],
+            to: Target::All,
+        };
+        let people = ["motion".to_owned(), "people".to_owned()];
+        let at = |g: &Guard, h: u16| g.minds(&people, h * 60);
+        assert_eq!([22, 23, 0, 6, 7, 12].map(|h| at(&guard, h)), [false, true, true, true, false, false]);
+        assert!(!guard.minds(&people[..1], 0));
+        guard.hours = Some((8 * 60, 10 * 60));
+        assert_eq!([7, 8, 9, 10].map(|h| at(&guard, h)), [false, true, true, false]);
+        guard.hours = None;
+        assert!(at(&guard, 12));
+        guard.on = false;
+        assert!(!at(&guard, 12));
     }
 }

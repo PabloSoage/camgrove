@@ -6,16 +6,18 @@
 mod player;
 mod sound;
 
+use std::fs::File;
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use garita_core::{Home, News, Pairing, Problem, Quality, Request, Response, Store};
+use garita_core::{CameraId, Home, Moment, Mp4, News, Pairing, Problem, Quality, Request, Response, Store, Talking};
 use jni::JNIEnv;
-use jni::objects::{JByteArray, JClass, JObject, JString};
-use jni::sys::{jboolean, jlong, jstring};
+use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
-use player::Player;
+use player::{Player, Source};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast;
 
@@ -163,22 +165,42 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_retry(_: JNIEnv, _: J
     }
 }
 
-/// Opens a live view. Without a surface there is only sound. Gives what the others need, or 0.
+fn quality(main: jboolean) -> Quality {
+    if main != 0 { Quality::Main } else { Quality::Sub }
+}
+
+/// `from/to`, as the camera writes its times. Nothing is now.
+fn when(env: &mut JNIEnv, s: &JString) -> Result<Option<(Moment, Moment)>, String> {
+    let Some(s) = text(env, s) else { return Ok(None) };
+    let (from, to) = s.split_once('/').ok_or("times")?;
+    Ok(Some((from.parse()?, to.parse()?)))
+}
+
+/// A file that Kotlin gave away: from here on it is closed here.
+fn file(fd: jint) -> Option<File> {
+    // SAFETY: Kotlin gives it with `detachFd`, and does not use it any more.
+    (fd >= 0).then(|| File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+/// Opens a view, of now or of a recording. Without a surface there is only sound. Gives what the others
+/// need, or 0.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_pablosoage_garita_Native_open(
     mut env: JNIEnv,
     _: JClass,
     camera: JString,
+    times: JString,
     main: jboolean,
     surface: JObject,
     sound: jboolean,
 ) -> jlong {
     let camera = text(&mut env, &camera).and_then(|c| c.parse().ok());
-    let (Some(camera), Some((runtime, home))) = (camera, home()) else { return 0 };
+    let when = when(&mut env, &times);
+    let (Some(camera), Some((runtime, home)), Ok(when)) = (camera, home(), when) else { return 0 };
     // SAFETY: both come from this very call, and the surface is one or null, which gives nothing.
     let window = unsafe { NativeWindow::from_surface(env.get_native_interface(), surface.as_raw()) };
-    let quality = if main != 0 { Quality::Main } else { Quality::Sub };
-    match Player::start(runtime, home, camera, quality, window, sound != 0) {
+    let source = Source { camera, quality: quality(main), when };
+    match Player::start(runtime, home, source, window, sound != 0) {
         Ok(p) => Box::into_raw(Box::new(p)) as jlong,
         Err(_) => 0,
     }
@@ -208,7 +230,106 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_sound(_: JNIEnv, _: J
     }
 }
 
-/// Closes a live view. When it comes back the surface is not used any more.
+/// Stops a recording for a moment, or goes on.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_pause(_: JNIEnv, _: JClass, view: jlong, on: jboolean) {
+    // SAFETY: as above.
+    if let Some(p) = unsafe { player(view) } {
+        p.pause(on != 0);
+    }
+}
+
+/// How fast a recording goes, per cent.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_speed(_: JNIEnv, _: JClass, view: jlong, percent: jint) {
+    // SAFETY: as above.
+    if let Some(p) = unsafe { player(view) } {
+        p.speed(percent.max(0) as u32);
+    }
+}
+
+/// Saves what is seen in a file, or stops with -1. False if it could not be written.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_save(
+    _: JNIEnv,
+    _: JClass,
+    view: jlong,
+    fd: jint,
+) -> jboolean {
+    let file = file(fd);
+    // SAFETY: as above.
+    unsafe { player(view) }.is_some_and(|p| p.save(file)).into()
+}
+
+/// Saves a recording as MP4, as fast as the camera gives it, and waits until it ends. Gives an error, or null.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_clip(
+    mut env: JNIEnv,
+    _: JClass,
+    camera: JString,
+    times: JString,
+    main: jboolean,
+    fd: jint,
+) -> jstring {
+    let saved = (|| {
+        let file = file(fd).ok_or("file")?;
+        let camera: CameraId = text(&mut env, &camera).and_then(|c| c.parse().ok()).ok_or("camera")?;
+        let when = when(&mut env, &times)?.ok_or("times")?;
+        let (runtime, home) = home().ok_or("not started")?;
+        runtime.block_on(async {
+            let mut playing = home.play(&camera, when, quality(main)).await.map_err(|e| e.to_string())?;
+            let mut clip = Mp4::new(std::io::BufWriter::new(file));
+            while let Some(piece) = playing.recv().await {
+                clip.push(&piece).map_err(|e| e.to_string())?;
+            }
+            clip.finish().map_err(|e| e.to_string())?;
+            Ok::<_, String>(())
+        })
+    })();
+    give(&mut env, saved.err())
+}
+
+/// Talks through a camera. Gives what the others need, or 0.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_talk(mut env: JNIEnv, _: JClass, camera: JString) -> jlong {
+    let camera = text(&mut env, &camera).and_then(|c| c.parse::<CameraId>().ok());
+    let (Some(camera), Some((runtime, home))) = (camera, home()) else { return 0 };
+    runtime.block_on(home.talk(&camera)).map_or(0, |t| Box::into_raw(Box::new(t)) as jlong)
+}
+
+/// Samples per second that a conversation takes.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_talkRate(_: JNIEnv, _: JClass, talk: jlong) -> jint {
+    // SAFETY: it comes from `talk` and `Talk` in Kotlin does not use it after `hangUp`.
+    unsafe { (talk as *const Talking).as_ref() }.map_or(0, |t| t.rate as jint)
+}
+
+/// Says something. False if there is nobody any more.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_say(
+    env: JNIEnv,
+    _: JClass,
+    talk: jlong,
+    samples: JShortArray,
+    count: jint,
+) -> jboolean {
+    // SAFETY: as above.
+    let Some(talking) = (unsafe { (talk as *const Talking).as_ref() }) else { return 0 };
+    let mut voice = vec![0; count.max(0) as usize];
+    let read = env.get_short_array_region(&samples, 0, &mut voice).is_ok();
+    (read && talking.voice.blocking_send(voice).is_ok()).into()
+}
+
+/// Ends a conversation.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_garita_Native_hangUp(_: JNIEnv, _: JClass, talk: jlong) {
+    if talk != 0 {
+        // SAFETY: it comes from `talk` and ends only once.
+        drop(unsafe { Box::from_raw(talk as *mut Talking) });
+    }
+}
+
+/// Closes a view. When it comes back the surface is not used any more.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_pablosoage_garita_Native_close(_: JNIEnv, _: JClass, view: jlong) {
     if view != 0 {

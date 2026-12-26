@@ -1,5 +1,8 @@
 //! What can be read and changed in a camera.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use serde::{Deserialize, Serialize};
 
 use crate::xml::{self, Element};
@@ -309,20 +312,19 @@ impl Camera {
     /// Every setting that the camera has, of those that are known.
     pub async fn settings(&self, channel: u8) -> Result<Vec<Setting>, Error> {
         let mut settings = Vec::new();
-        let mut last: Option<((u32, Option<&str>), Option<Element>)> = None;
-        let mut read: Vec<((u32, Option<&str>), Option<Element>)> = Vec::new();
+        // Many are in the same document, which is only asked once.
+        let mut read = HashMap::new();
         for known in all_known() {
             let which = (known.commands.0, known.ai);
-            if last.as_ref().is_none_or(|(w, _)| *w != which) && !read.iter().any(|(w, _)| *w == which) {
+            if let Entry::Vacant(place) = read.entry(which) {
                 let document = match self.ask(which.0, Some(channel), &known.question(channel)).await {
                     Ok(d) => Some(d),
                     Err(e @ (Error::Connection(_) | Error::Timeout)) if self.is_closed() => return Err(e),
                     Err(_) => None,
                 };
-                read.extend(last.replace((which, document)));
+                place.insert(document);
             }
-            let document = last.iter().chain(&read).find(|(w, _)| *w == which);
-            settings.extend(document.and_then(|(_, d)| known.read(d.as_ref()?)));
+            settings.extend(read[&which].as_ref().and_then(|d| known.read(d)));
         }
         Ok(settings)
     }

@@ -120,6 +120,64 @@ async fn everything(home: &Home) {
     let missing = CameraId { device: "none".into(), channel: 0 };
     assert_eq!(home.live(&missing, Quality::Sub).await.unwrap_err(), Problem::Unknown);
 
+    // A recording, whole.
+    let Response::Days(days) = home.ask(Request::Days(ids[2].clone(), 2026, 12)).await else { panic!() };
+    assert_eq!(days, [1, 26]);
+    let when = ("2026-12-26T08:00:00".parse().unwrap(), "2026-12-26T08:00:10".parse().unwrap());
+    let mut playing = home.play(&ids[2], when, Quality::Main).await.unwrap();
+    let mut pictures = 0;
+    while let Some(piece) = playing.recv().await {
+        pictures += usize::from(matches!(piece, Media::Video { .. }));
+    }
+    assert_eq!(pictures, 200);
+
+    // Talking.
+    let talking = home.talk(&ids[3]).await.unwrap();
+    assert_eq!(talking.rate, 16000);
+    talking.voice.send(vec![500; 2048]).await.unwrap();
+    for _ in 0..50 {
+        if gate.heard().len() == 2048 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(gate.heard().len(), 2048);
+    drop(talking);
+
+    // A mode of two steps, with one tap.
+    let step = |action, on| Step { action, on, to: Target::These(ids[..2].to_vec()) };
+    let steps = vec![step(Action::Email, false), step(Action::SirenOnAlarm, true)];
+    assert!(matches!(home.ask(Request::SetMode("Night".into(), steps)).await, Response::Ok));
+    assert!(matches!(home.ask(Request::Mode("Night".into())).await, Response::Done(d) if d.len() == 2));
+    let Response::Switches(on) = home.ask(Request::Switches(Target::These(vec![ids[0].clone()]))).await else {
+        panic!()
+    };
+    assert_eq!((on[&ids[0]][&Action::Email], on[&ids[0]][&Action::SirenOnAlarm]), (false, true));
+
+    // A guard: a car at the gate sounds the siren of the yard.
+    let guard = Guard {
+        name: "Cars".into(),
+        on: true,
+        cameras: Target::These(vec![ids[3].clone()]),
+        seen: vec!["vehicle".into()],
+        hours: None,
+        actions: vec![Action::Siren],
+        to: Target::These(vec![ids[0].clone()]),
+    };
+    assert!(matches!(home.ask(Request::SetGuard(guard)).await, Response::Ok));
+    let before = sirens(&yard);
+    yard.see(0, "MD", "vehicle");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(sirens(&yard), before, "the yard is not the gate");
+    gate.see(0, "MD", "vehicle");
+    for _ in 0..50 {
+        if sirens(&yard) > before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(sirens(&yard), before + 1);
+
     // A camera that goes.
     drop(gate);
     let mut left = false;

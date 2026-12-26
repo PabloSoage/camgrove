@@ -13,7 +13,7 @@ use tokio_rustls::server::TlsStream;
 
 use crate::store::Phone;
 use crate::wire::{self, Down, Hello, MAX_HELLO, Up, VERSION, Want, Welcome};
-use crate::{Fleet, News, Problem, Request, Response, tls};
+use crate::{CameraId, Fleet, News, Problem, Request, Response, tls};
 
 /// The apps say something every two minutes.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -22,6 +22,7 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const STRANGERS: usize = 32;
 /// Things that one app can ask for at once.
 const AT_ONCE: usize = 16;
+const MAX_VOICE: usize = 256 << 10;
 
 /// What an app needs to use a hub. It is written as a link, which also goes in a QR code.
 #[derive(Clone, PartialEq, Eq)]
@@ -188,11 +189,13 @@ async fn attend(
     want: Want,
     who: &str,
 ) -> std::io::Result<()> {
-    let (camera, quality) = match want {
+    let live = match want {
         Want::Control => return control(fleet, fingerprint, stream, who).await,
-        Want::Live(camera, quality) => (camera, quality),
+        Want::Talk(camera) => return talk(fleet, stream, &camera).await,
+        Want::Live(camera, quality) => fleet.live(&camera, quality).await,
+        Want::Play(camera, when, quality) => fleet.play(&camera, when, quality).await,
     };
-    let mut live = match fleet.live(&camera, quality).await {
+    let mut live = match live {
         Ok(live) => live,
         Err(e) => return wire::send(&mut stream, &Welcome::Err(e)).await,
     };
@@ -206,6 +209,22 @@ async fn attend(
             },
             // The app has nothing more to say here: whatever it is, it is leaving.
             _ = tokio::io::AsyncReadExt::read_u8(&mut read) => return Ok(()),
+        }
+    }
+}
+
+async fn talk(fleet: Fleet, mut stream: TlsStream<TcpStream>, camera: &CameraId) -> std::io::Result<()> {
+    let talking = match fleet.talk(camera).await {
+        Ok(t) => t,
+        Err(e) => return wire::send(&mut stream, &Welcome::Err(e)).await,
+    };
+    wire::send(&mut stream, &Welcome::Ok(())).await?;
+    wire::send(&mut stream, &talking.rate).await?;
+    loop {
+        // Nobody is silent for so long: a microphone also sends the silence.
+        let voice: Vec<i16> = timeout(HANDSHAKE, wire::receive(&mut stream, Some(MAX_VOICE))).await??;
+        if talking.voice.send(voice).await.is_err() {
+            return Ok(());
         }
     }
 }

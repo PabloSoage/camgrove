@@ -1,11 +1,13 @@
 //! A live view: a thread that takes what arrives, decodes it with the hardware and shows it at once.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fs::File;
+use std::io::BufWriter;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use garita_core::{CameraId, Home, Measured, Media, Meter, Problem, Quality, VideoCodec};
+use garita_core::{CameraId, Home, Measured, Media, Meter, Moment, Mp4, Problem, Quality, VideoCodec};
 use ndk::media::media_codec::{
     DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection,
 };
@@ -28,14 +30,39 @@ pub struct State {
     /// The phone cannot decode it.
     undecodable: bool,
     measured: Measured,
+    /// Milliseconds since the start, in a recording.
+    at: u32,
+    /// The recording is over.
+    over: bool,
+    /// It is being saved.
+    saving: bool,
+}
+
+/// What to show.
+pub struct Source {
+    pub camera: CameraId,
+    pub quality: Quality,
+    /// A recording, from when to when. If not, what there is now.
+    pub when: Option<(Moment, Moment)>,
 }
 
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
     sound: AtomicBool,
+    paused: AtomicBool,
+    /// Per cent of the speed of a recording.
+    speed: AtomicU32,
+    file: Mutex<Option<Mp4<BufWriter<File>>>>,
     end: AtomicBool,
     ended: Notify,
+}
+
+impl Shared {
+    fn finish(&self) {
+        let mut state = lock(&self.state);
+        (state.playing, state.over) = (false, true);
+    }
 }
 
 pub struct Player {
@@ -47,16 +74,15 @@ impl Player {
     pub fn start(
         runtime: Arc<Runtime>,
         home: Home,
-        camera: CameraId,
-        quality: Quality,
+        source: Source,
         window: Option<NativeWindow>,
         sound: bool,
     ) -> std::io::Result<Self> {
-        let shared = Arc::new(Shared { sound: sound.into(), ..Shared::default() });
+        let shared = Arc::new(Shared { sound: sound.into(), speed: 100.into(), ..Shared::default() });
         let (to, name) = (shared.clone(), "garita-live".to_owned());
         let thread = std::thread::Builder::new()
             .name(name)
-            .spawn(move || runtime.block_on(play(&to, &home, &camera, quality, window.as_ref())))?;
+            .spawn(move || runtime.block_on(play(&to, &home, &source, window.as_ref())))?;
         Ok(Self { shared, thread: Some(thread) })
     }
 
@@ -67,6 +93,23 @@ impl Player {
     pub fn sound(&self, on: bool) {
         self.shared.sound.store(on, Ordering::Relaxed);
     }
+
+    /// Stops a recording for a moment, or goes on.
+    pub fn pause(&self, on: bool) {
+        self.shared.paused.store(on, Ordering::Relaxed);
+    }
+
+    /// Per cent of the speed.
+    pub fn speed(&self, percent: u32) {
+        self.shared.speed.store(percent.clamp(25, 1600), Ordering::Relaxed);
+    }
+
+    /// Saves what is seen from now on, or stops saving. False if something could not be written.
+    pub fn save(&self, file: Option<File>) -> bool {
+        let old = std::mem::replace(&mut *lock(&self.shared.file), file.map(|f| Mp4::new(BufWriter::new(f))));
+        lock(&self.shared.state).saving = lock(&self.shared.file).is_some();
+        old.is_none_or(|f| f.finish().is_ok())
+    }
 }
 
 impl Drop for Player {
@@ -76,11 +119,12 @@ impl Drop for Player {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        self.save(None);
     }
 }
 
 /// Opens it as many times as needed, until it is told to end.
-async fn play(shared: &Shared, home: &Home, camera: &CameraId, quality: Quality, window: Option<&NativeWindow>) {
+async fn play(shared: &Shared, home: &Home, source: &Source, window: Option<&NativeWindow>) {
     let ended = async {
         while !shared.end.load(Ordering::Acquire) {
             shared.ended.notified().await;
@@ -89,10 +133,18 @@ async fn play(shared: &Shared, home: &Home, camera: &CameraId, quality: Quality,
     let playing = async {
         let mut wait = Duration::from_millis(500);
         loop {
-            let problem = match home.live(camera, quality).await {
+            let opened = match source.when {
+                None => home.live(&source.camera, source.quality).await,
+                Some(when) => home.play(&source.camera, when, source.quality).await,
+            };
+            let problem = match opened {
                 Ok(live) => {
                     wait = Duration::from_millis(500);
-                    show(shared, live, window).await;
+                    show(shared, live, window, source.when.is_some()).await;
+                    if source.when.is_some() {
+                        shared.finish();
+                        return std::future::pending().await;
+                    }
                     None
                 }
                 Err(e) => Some(e),
@@ -111,7 +163,47 @@ async fn play(shared: &Shared, home: &Home, camera: &CameraId, quality: Quality,
     }
 }
 
-async fn show(shared: &Shared, mut live: tokio::sync::mpsc::Receiver<Media>, window: Option<&NativeWindow>) {
+/// When each picture of a recording has to be seen.
+struct Pace {
+    /// The time of the last picture, in the recording and here.
+    last: Option<(u32, tokio::time::Instant)>,
+    /// Microseconds since the start.
+    at: u64,
+}
+
+impl Pace {
+    async fn wait(&mut self, shared: &Shared, micros: u32) {
+        let mut held = false;
+        while shared.paused.load(Ordering::Relaxed) {
+            held = true;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let now = tokio::time::Instant::now();
+        let due = match self.last {
+            Some((then, when)) => {
+                // A jump of the clock is a hole between two files.
+                let step = Some(micros.wrapping_sub(then)).filter(|s| *s < 2_000_000).unwrap_or(0);
+                self.at += u64::from(step);
+                let step = u64::from(step) * 100 / u64::from(shared.speed.load(Ordering::Relaxed));
+                let due = when + Duration::from_micros(step);
+                // After a pause, or if the network was late, it does not hurry to catch up.
+                if held || due + Duration::from_millis(300) < now { now } else { due }
+            }
+            None => now,
+        };
+        self.last = Some((micros, due));
+        tokio::time::sleep_until(due).await;
+        lock(&shared.state).at = (self.at / 1000) as u32;
+    }
+}
+
+async fn show(
+    shared: &Shared,
+    mut live: tokio::sync::mpsc::Receiver<Media>,
+    window: Option<&NativeWindow>,
+    recorded: bool,
+) {
+    let mut pace = recorded.then_some(Pace { last: None, at: 0 });
     let mut meter = Meter::default();
     let mut size = (1920, 1080);
     let mut decoder: Option<Decoder> = None;
@@ -137,6 +229,19 @@ async fn show(shared: &Shared, mut live: tokio::sync::mpsc::Receiver<Media>, win
             Err(_) => return,
         };
         meter.see(&piece);
+        if let (Some(p), Media::Video { micros, .. }) = (&mut pace, &piece) {
+            if let Some(d) = &mut decoder {
+                d.show();
+            }
+            p.wait(shared, *micros).await;
+        }
+        if let Some(file) = &mut *lock(&shared.file) {
+            // The size is only said at the start.
+            let _ = file.push(&Media::Info { width: size.0, height: size.1, fps: 0 });
+            if file.push(&piece).is_err() {
+                lock(&shared.state).saving = false;
+            }
+        }
         match &piece {
             Media::Info { width, height, .. } => size = (*width, *height),
             Media::Video { codec, key, micros, data } => {
@@ -150,10 +255,8 @@ async fn show(shared: &Shared, mut live: tokio::sync::mpsc::Receiver<Media>, win
                     decoder = Decoder::new(*codec, size, window);
                     lock(&shared.state).undecodable = decoder.is_none();
                 }
-                if let Some(d) = &mut decoder {
-                    if !d.decode(data, *micros, *key) {
-                        decoder = None;
-                    }
+                if decoder.as_mut().is_some_and(|d| !d.decode(data, *micros, *key)) {
+                    decoder = None;
                 }
             }
             Media::Aac(_) | Media::Adpcm(_) if shared.sound.load(Ordering::Relaxed) => {

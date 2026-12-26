@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use garita_baichuan::settings::Switch;
-use garita_baichuan::{Camera, Event, Login, Media, Quality};
+use garita_baichuan::{Camera, Event, Login, Media, Moment, Quality};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::store::{Config, DeviceConfig, Store};
 use crate::{
-    Action, Alert, CameraId, CameraInfo, DeviceInfo, HomeInfo, News, Problem, Request, Response, Target, discover,
+    Action, Alert, CameraId, CameraInfo, DeviceInfo, HomeInfo, Maintenance, News, Problem, Request, Response, Talking,
+    Target, discover,
 };
 
 /// The siren stops by itself after this, in case whoever sounded it cannot.
@@ -151,6 +152,95 @@ impl Fleet {
                 Response::Photo(self.camera(&id).await?.snapshot(id.channel, quality).await?)
             }
             Request::Encodings(id) => Response::Encodings(self.camera(&id).await?.encodings(id.channel).await?),
+            Request::Qualities(id) => Response::Qualities(self.camera(&id).await?.qualities(id.channel).await?),
+            Request::SetQuality(id, quality, to) => {
+                self.camera(&id).await?.set_quality(id.channel, quality, &to).await?;
+                Response::Ok
+            }
+            Request::Settings(id) => Response::Settings(self.camera(&id).await?.settings(id.channel).await?),
+            Request::Set(id, name, value) => {
+                self.camera(&id).await?.set(id.channel, &name, &value).await?;
+                Response::Ok
+            }
+            Request::Health(id) => Response::Health(self.camera(&id).await?.health(id.channel).await),
+            Request::Turn(id, turn, speed) => {
+                self.camera(&id).await?.turn_to(id.channel, turn, speed).await?;
+                Response::Ok
+            }
+            Request::Presets(id) => Response::Presets(self.camera(&id).await?.presets(id.channel).await?),
+            Request::GoTo(id, preset) => {
+                self.camera(&id).await?.go_to(id.channel, preset).await?;
+                Response::Ok
+            }
+            Request::SavePreset(id, preset) => {
+                self.camera(&id).await?.save_preset(id.channel, &preset).await?;
+                Response::Ok
+            }
+            Request::ForgetPreset(id, preset) => {
+                self.camera(&id).await?.forget_preset(id.channel, preset).await?;
+                Response::Ok
+            }
+            Request::Zoom(id) => {
+                let (now, from, to) = self.camera(&id).await?.zoom(id.channel).await?;
+                Response::Zoom(now, from, to)
+            }
+            Request::SetZoom(id, to) => {
+                self.camera(&id).await?.set_zoom(id.channel, to).await?;
+                Response::Ok
+            }
+            Request::Replies(id) => Response::Replies(self.camera(&id).await?.replies(id.channel).await?),
+            Request::Reply(id, reply) => {
+                self.camera(&id).await?.reply(id.channel, reply).await?;
+                Response::Ok
+            }
+            Request::Days(id, year, month) if (1..=12).contains(&month) => {
+                Response::Days(self.camera(&id).await?.recorded_days(id.channel, year, month).await?)
+            }
+            Request::Days(..) => return Err(Problem::Unknown),
+            Request::Recordings(id, date, quality) => {
+                Response::Recordings(self.camera(&id).await?.recordings(id.channel, date, quality).await?)
+            }
+            Request::Maintain(device, what) => {
+                let camera = self.camera(&CameraId { device, channel: 0 }).await?;
+                match what {
+                    Maintenance::Reboot => camera.reboot().await?,
+                    Maintenance::SetClock => camera.set_clock(local_time().0).await?,
+                    Maintenance::Update => camera.update().await?,
+                }
+                Response::Ok
+            }
+            Request::SetMode(name, steps) => {
+                self.configure(|c| {
+                    c.modes.remove(&name);
+                    if !steps.is_empty() {
+                        c.modes.insert(name, steps);
+                    }
+                })?;
+                Response::Ok
+            }
+            Request::Mode(name) => {
+                let steps = self.config().modes.remove(&name).ok_or(Problem::Unknown)?;
+                let mut done = BTreeMap::new();
+                for step in steps {
+                    for (id, problem) in self.act(step.action, step.on, &step.to).await? {
+                        // What failed once stays said.
+                        let all = done.entry(id).or_insert(problem);
+                        *all = all.or(problem);
+                    }
+                }
+                Response::Done(done)
+            }
+            Request::SetGuard(guard) => {
+                self.configure(|c| match c.guards.iter_mut().find(|g| g.name == guard.name) {
+                    Some(g) => *g = guard,
+                    None => c.guards.push(guard),
+                })?;
+                Response::Ok
+            }
+            Request::RemoveGuard(name) => {
+                self.configure(|c| c.guards.retain(|g| g.name != name))?;
+                Response::Ok
+            }
             Request::Alerts => {
                 Response::Alerts(lock(&self.0.alerts).last.iter().rev().map(|(a, _)| a.clone()).collect())
             }
@@ -213,7 +303,13 @@ impl Fleet {
     fn home(&self) -> HomeInfo {
         let config = self.config();
         let devices = lock(&self.0.devices);
-        let mut home = HomeInfo { groups: config.groups, left_out: config.left_out, ..HomeInfo::default() };
+        let mut home = HomeInfo {
+            groups: config.groups,
+            left_out: config.left_out,
+            modes: config.modes,
+            guards: config.guards,
+            ..HomeInfo::default()
+        };
         // In the order in which they were added.
         for id in config.devices.iter().map(|d| &d.id) {
             let Some(device) = devices.get(id) else { continue };
@@ -355,6 +451,63 @@ impl Fleet {
         Ok(from)
     }
 
+    /// A recording, as fast as it is taken, until it ends or the result is dropped.
+    pub async fn play(
+        &self,
+        id: &CameraId,
+        (start, end): (Moment, Moment),
+        quality: Quality,
+    ) -> Result<mpsc::Receiver<Media>, Problem> {
+        // It has its own connection: whoever watches may stop, and the alerts must not.
+        let login = lock(&self.0.devices).get(&id.device).ok_or(Problem::Unknown)?.login.clone();
+        let camera = Camera::connect(&login).await?;
+        let mut playing = camera.play(id.channel, start, end, quality).await?;
+        let (to, from) = mpsc::channel(8);
+        tokio::spawn(async move {
+            while let Some(piece) = playing.next().await {
+                if to.send(piece).await.is_err() {
+                    break;
+                }
+            }
+            drop(playing);
+            // Time for it to be told to stop, before the connection closes.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(camera);
+        });
+        Ok(from)
+    }
+
+    /// Talks through the loudspeaker of a camera, until what sends the voice is dropped.
+    pub async fn talk(&self, id: &CameraId) -> Result<Talking, Problem> {
+        let mut talk = self.camera(id).await?.talk(id.channel).await?;
+        let rate = talk.rate();
+        let (voice, mut said) = mpsc::channel::<Vec<i16>>(32);
+        tokio::spawn(async move {
+            while let Some(samples) = said.recv().await {
+                if talk.say(&samples).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Talking { rate, voice })
+    }
+
+    /// The guards that mind what a camera saw do their part.
+    async fn alarm(&self, camera: &CameraId, seen: &[String]) {
+        let minute = local_time().1;
+        for guard in self.config().guards.into_iter().filter(|g| g.minds(seen, minute)) {
+            if !self.cameras(&guard.cameras, None).is_ok_and(|c| c.contains(camera)) {
+                continue;
+            }
+            tracing::info!("{}: {camera} saw {}", guard.name, seen.join(", "));
+            for action in guard.actions {
+                if let Err(e) = self.act(action, true, &guard.to).await {
+                    tracing::warn!("{}: {e}", guard.name);
+                }
+            }
+        }
+    }
+
     async fn saw(&self, camera: &Camera, device: &str, event: Event) {
         let id = CameraId { device: device.into(), channel: event.channel };
         let at = now();
@@ -373,6 +526,8 @@ impl Fleet {
         let name = camera.channel_name(event.channel).await;
         let number = self.0.next_alert.fetch_add(1, Ordering::Relaxed);
         let alert = Alert { id: number, camera: id, name, seen: event.seen, at };
+        let (fleet, whose, what) = (self.clone(), alert.camera.clone(), alert.seen.clone());
+        tokio::spawn(async move { fleet.alarm(&whose, &what).await });
         {
             let mut alerts = lock(&self.0.alerts);
             alerts.last.push_back((alert.clone(), Vec::new()));
@@ -392,6 +547,15 @@ impl Fleet {
             Err(e) => tracing::warn!("no photo of an alert: {e}"),
         }
     }
+}
+
+/// The time here, and the minute of the day.
+fn local_time() -> (Moment, u16) {
+    let now = jiff::Zoned::now();
+    let small = |n: i8| n.unsigned_abs();
+    let date = (now.year().unsigned_abs(), small(now.month()), small(now.day()));
+    let time = (small(now.hour()), small(now.minute()), small(now.second()));
+    (Moment { date, time }, u16::from(time.0) * 60 + u16::from(time.1))
 }
 
 fn random_id() -> String {

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use garita_baichuan::{Media, Quality};
+use garita_baichuan::{Media, Moment, Quality};
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -15,7 +15,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::wire::{self, Down, Hello, Up, VERSION, Want, Welcome};
-use crate::{CameraId, News, Pairing, Problem, Request, Response, tls};
+use crate::{CameraId, News, Pairing, Problem, Request, Response, Talking, tls};
 
 const CONNECT: Duration = Duration::from_secs(10);
 /// Doing something to all the cameras can take a while if one is not there.
@@ -118,6 +118,42 @@ impl Remote {
             }
         });
         Ok(from)
+    }
+
+    /// A recording, as fast as it is taken, until it ends or the result is dropped.
+    pub async fn play(
+        &self,
+        camera: &CameraId,
+        when: (Moment, Moment),
+        quality: Quality,
+    ) -> Result<mpsc::Receiver<Media>, Problem> {
+        let mut stream = self.inner.enter(Want::Play(camera.clone(), when, quality)).await?;
+        let (to, from) = mpsc::channel(8);
+        tokio::spawn(async move {
+            // If nobody takes it, it stops being read, and the hub and the camera wait too.
+            while let Ok(piece) = wire::receive::<Media>(&mut stream, None).await {
+                if to.send(piece).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(from)
+    }
+
+    /// Talks through the loudspeaker of a camera, until what sends the voice is dropped.
+    pub async fn talk(&self, camera: &CameraId) -> Result<Talking, Problem> {
+        let mut stream = self.inner.enter(Want::Talk(camera.clone())).await?;
+        let rate = timeout(CONNECT, wire::receive(&mut stream, None)).await;
+        let rate = rate.map_err(|_| Problem::Unreachable)?.map_err(|_| Problem::Unreachable)?;
+        let (voice, mut said) = mpsc::channel::<Vec<i16>>(32);
+        tokio::spawn(async move {
+            while let Some(samples) = said.recv().await {
+                if wire::send(&mut stream, &samples).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Talking { rate, voice })
     }
 }
 
