@@ -59,10 +59,16 @@ impl Sound {
         if config.sample_format() != cpal::SampleFormat::F32 {
             return None;
         }
+        let mut told = false;
         let stream = device.build_output_stream(
             config.config(),
             move |out: &mut [f32], _: &_| next(&mut out.chunks_mut(channels)),
-            |e| tracing::warn!("the sound: {e}"),
+            // It would say the same again and again.
+            move |e| {
+                if !std::mem::replace(&mut told, true) {
+                    tracing::warn!("the sound: {e}");
+                }
+            },
             None,
         );
         let stream = stream.ok()?;
