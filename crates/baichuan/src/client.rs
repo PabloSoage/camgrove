@@ -75,7 +75,7 @@ pub enum Quality {
 }
 
 impl Quality {
-    fn stream_type(self) -> &'static str {
+    pub(crate) fn stream_type(self) -> &'static str {
         match self {
             Self::Main => "mainStream",
             Self::Sub => "subStream",
@@ -102,7 +102,16 @@ type Reply = oneshot::Sender<Result<Message, Error>>;
 type Key = (u32, u32);
 
 enum Stream {
-    Live { parser: Parser, to: mpsc::Sender<Media>, until_key: bool },
+    Live {
+        parser: Parser,
+        to: mpsc::Sender<Media>,
+        until_key: bool,
+    },
+    /// Nothing is lost: the camera waits for whoever watches. Only for a connection of its own.
+    Paced {
+        parser: Parser,
+        to: mpsc::Sender<Media>,
+    },
     Raw(mpsc::UnboundedSender<Bytes>),
 }
 
@@ -121,7 +130,12 @@ struct Shared {
     events: broadcast::Sender<Event>,
     names: Mutex<HashMap<u8, String>>,
     gone: watch::Sender<bool>,
+    /// Whoever watches may have stopped to look: silence does not mean that the camera is gone.
+    patient: AtomicBool,
 }
+
+/// What has to wait for room.
+type Waiting = Option<(mpsc::Sender<Media>, Vec<Media>)>;
 
 /// An open connection. Copies of it share it, and it closes with the last one.
 #[derive(Clone)]
@@ -263,6 +277,7 @@ impl Camera {
             events: broadcast::channel(256).0,
             names: Mutex::default(),
             gone: watch::channel(false).0,
+            patient: AtomicBool::new(false),
         });
         let tasks =
             vec![tokio::spawn(receive(read, buf, shared.clone())), tokio::spawn(keep_alive(Arc::downgrade(&shared)))];
@@ -383,7 +398,40 @@ impl Camera {
         lock(&self.shared.routes).streams.insert(key, stream);
         let end = StreamEnd { shared: self.shared.clone(), key };
         self.shared.ask(cmd::LIVE_START, id, Some(channel), &body).await?;
-        Ok(Live { from, stop: Some((self.clone(), channel, body)), _end: end })
+        Ok(Live { from, stop: Some((self.clone(), channel, body)), stop_with: cmd::LIVE_STOP, _end: end })
+    }
+}
+
+impl Camera {
+    /// A recording, as fast as it is taken, until its end. The camera waits if it is not. Everything else
+    /// waits too, so it needs a connection that nobody else uses.
+    pub(crate) async fn stream(&self, cmd: (u32, u32), channel: u8, body: String) -> Result<Live, Error> {
+        self.shared.patient.store(true, Ordering::Release);
+        let id = self.shared.id(channel + 1);
+        let (to, from) = mpsc::channel(8);
+        let key = (cmd.0, id);
+        lock(&self.shared.routes).streams.insert(key, Stream::Paced { parser: Parser::default(), to });
+        let end = StreamEnd { shared: self.shared.clone(), key };
+        self.shared.ask(cmd.0, id, Some(channel), &body).await?;
+        Ok(Live { from, stop: Some((self.clone(), channel, body)), stop_with: cmd.1, _end: end })
+    }
+
+    /// Sends data of which there is no answer.
+    pub(crate) async fn tell(&self, cmd: u32, channel: u8, data: &[u8]) -> Result<(), Error> {
+        let mut extension = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<Extension version=\"1.1\">\n<binaryData>1</binaryData>\n\
+             <channelId>{channel}</channelId>\n</Extension>\n"
+        )
+        .into_bytes();
+        self.shared.key.encrypt(&mut extension);
+        let mut out = Vec::with_capacity(24 + extension.len() + data.len());
+        let (len, offset) = ((extension.len() + data.len()) as u32, extension.len() as u32);
+        let id = self.shared.id(channel + 1);
+        Header { cmd, len, id, status: 0, class: CLASS_MODERN, offset }.write(&mut out);
+        out.extend_from_slice(&extension);
+        out.extend_from_slice(data);
+        let sent = async { self.shared.write.lock().await.write_all(&out).await };
+        Ok(timeout(ANSWER, sent).await.map_err(|_| Error::Timeout)??)
     }
 }
 
@@ -391,6 +439,7 @@ impl Camera {
 pub struct Live {
     from: mpsc::Receiver<Media>,
     stop: Option<(Camera, u8, String)>,
+    stop_with: u32,
     _end: StreamEnd,
 }
 
@@ -405,9 +454,10 @@ impl Live {
 impl Drop for Live {
     fn drop(&mut self) {
         let Some((camera, channel, body)) = self.stop.take() else { return };
+        let stop = self.stop_with;
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                let _ = camera.ask(cmd::LIVE_STOP, Some(channel), &body).await;
+                let _ = camera.ask(stop, Some(channel), &body).await;
             });
         }
     }
@@ -477,7 +527,7 @@ impl Shared {
         Element::parse(&text(data.to_vec(), Some(&self.key), m.header.xor_offset())?)
     }
 
-    fn take(&self, m: Message) {
+    fn take(&self, m: Message) -> Waiting {
         let key = (m.header.cmd, m.header.id);
         let mut routes = lock(&self.routes);
         if let Some(reply) = routes.replies.remove(&key) {
@@ -487,7 +537,7 @@ impl Shared {
                 404 | 405 | 501 => Err(Error::Unsupported),
                 other => Err(Error::Refused(other)),
             });
-            return;
+            return None;
         }
         let streams = &mut routes.streams;
         let known = match streams.contains_key(&key) {
@@ -500,14 +550,19 @@ impl Shared {
             false => None,
         };
         if let Some(stream) = known.and_then(|k| streams.get_mut(&k)) {
-            self.feed(stream, &m);
-            return;
+            if m.body.is_empty() && m.extension.is_empty() {
+                // Nothing at all is how a recording ends.
+                known.and_then(|k| streams.remove(&k));
+                return None;
+            }
+            return self.feed(stream, &m);
         }
         drop(routes);
         self.pushed(&m);
+        None
     }
 
-    fn feed(&self, stream: &mut Stream, m: &Message) {
+    fn feed(&self, stream: &mut Stream, m: &Message) -> Waiting {
         let mut data = m.body.clone();
         if !m.extension.is_empty() {
             let extension = text(m.extension.to_vec(), Some(&self.key), m.header.xor_offset());
@@ -522,6 +577,10 @@ impl Shared {
         match stream {
             Stream::Raw(to) => {
                 let _ = to.send(data);
+            }
+            Stream::Paced { parser, to } => {
+                parser.push(&data);
+                return Some((to.clone(), std::iter::from_fn(|| parser.next_piece()).collect()));
             }
             Stream::Live { parser, to, until_key } => {
                 parser.push(&data);
@@ -538,6 +597,7 @@ impl Shared {
                 }
             }
         }
+        None
     }
 
     /// What the camera says without being asked.
@@ -601,7 +661,14 @@ fn seen(alarm: &Element) -> Vec<String> {
 async fn receive<R: AsyncRead + Unpin>(mut read: R, mut buf: BytesMut, shared: Arc<Shared>) {
     let why = loop {
         match read_message(&mut read, &mut buf).await {
-            Ok(m) => shared.take(m),
+            Ok(m) => {
+                let Some((to, pieces)) = shared.take(m) else { continue };
+                for piece in pieces {
+                    if to.send(piece).await.is_err() {
+                        break;
+                    }
+                }
+            }
             Err(e) => break e,
         }
     };
@@ -613,6 +680,9 @@ async fn keep_alive(shared: std::sync::Weak<Shared>) {
         tokio::time::sleep(KEEP_ALIVE).await;
         let Some(shared) = shared.upgrade() else { return };
         let answer = shared.ask(cmd::LINK, shared.id(DEVICE), None, "").await;
+        if shared.patient.load(Ordering::Acquire) {
+            continue;
+        }
         if let Err(e @ (Error::Timeout | Error::Connection(_))) = answer {
             return shared.close(&e);
         }

@@ -59,6 +59,7 @@ struct Inner {
     next_alert: AtomicU64,
     sirens: Mutex<HashMap<CameraId, JoinHandle<()>>>,
     news: broadcast::Sender<News>,
+    again: tokio::sync::Notify,
 }
 
 impl Drop for Inner {
@@ -92,6 +93,7 @@ impl Fleet {
             next_alert: AtomicU64::new(now()),
             sirens: Mutex::default(),
             news: broadcast::channel(64).0,
+            again: tokio::sync::Notify::new(),
         }));
         for device in config.devices {
             fleet.watch(device);
@@ -102,6 +104,11 @@ impl Fleet {
     /// What happens from now on.
     pub fn news(&self) -> broadcast::Receiver<News> {
         self.0.news.subscribe()
+    }
+
+    /// Tries now with the devices that are not there.
+    pub fn retry(&self) {
+        self.0.again.notify_waiters();
     }
 
     /// The settings as they are.
@@ -468,7 +475,10 @@ async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::
                 }
             }
         }
-        tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(Duration::from_secs(60));
+        let Some(inner) = fleet.upgrade() else { return };
+        tokio::select! {
+            () = tokio::time::sleep(wait) => wait = (wait * 2).min(Duration::from_secs(60)),
+            () = inner.again.notified() => wait = Duration::from_secs(1),
+        }
     }
 }

@@ -22,6 +22,8 @@ pub struct Config {
     pub left_out: BTreeMap<Action, Vec<CameraId>>,
     /// The phones and computers that a hub lets in.
     pub phones: Vec<Phone>,
+    /// The link of the hub to use, in an app.
+    pub hub: Option<String>,
     /// The certificate of a hub and its key, in DER.
     pub identity: Option<(Vec<u8>, Vec<u8>)>,
 }

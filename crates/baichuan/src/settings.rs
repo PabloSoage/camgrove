@@ -123,3 +123,328 @@ impl Camera {
         d.number("batteryPercent").ok_or(Error::Unsupported)
     }
 }
+
+/// What can be put in a setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// `1` or `0`.
+    OnOff,
+    /// A number from one to another.
+    Range(i32, i32),
+    /// One of these.
+    Choice(Vec<String>),
+    /// Anything.
+    Text,
+}
+
+/// A setting, as it is now in a camera.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setting {
+    /// Its name. What it means is for the apps to say, in their language.
+    pub id: String,
+    /// With which others it goes.
+    pub section: String,
+    /// What can be put in it.
+    pub kind: Kind,
+    /// What it has.
+    pub value: String,
+}
+
+#[derive(Clone, Copy)]
+enum Allowed {
+    OnOff,
+    /// On and off are said with these words.
+    Words(&'static str, &'static str),
+    Range(i32, i32),
+    Choice(&'static [&'static str]),
+    Text,
+}
+
+struct Known {
+    id: &'static str,
+    section: &'static str,
+    /// The messages that read and write its document.
+    commands: (u32, u32),
+    /// What is detected, in the documents that are for one thing each.
+    ai: Option<&'static str>,
+    /// Where it is in the document.
+    path: &'static str,
+    allowed: Allowed,
+}
+
+macro_rules! known {
+    ($($section:literal { $($id:literal: $get:literal, $set:literal, $path:literal, $allowed:expr;)* })*) => {
+        &[$($(Known {
+            id: $id, section: $section, commands: ($get, $set), ai: None, path: $path, allowed: $allowed,
+        },)*)*]
+    };
+}
+
+use Allowed::{Choice, OnOff, Range, Text, Words};
+
+const KNOWN: &[Known] = known! {
+    "image" {
+        "bright": 26, 25, "VideoInput/bright", Range(0, 255);
+        "contrast": 26, 25, "VideoInput/contrast", Range(0, 255);
+        "saturation": 26, 25, "VideoInput/saturation", Range(0, 255);
+        "hue": 26, 25, "VideoInput/hue", Range(0, 255);
+        "sharpen": 26, 25, "VideoInput/sharpen", Range(0, 255);
+        "day_night": 26, 25, "DayNight/mode", Choice(&["auto", "color", "blackAndWhite"]);
+        "day_night_threshold": 296, 297, "cur", Range(0, 100);
+        "exposure": 26, 25, "Exposure/mode", Choice(&["auto", "lownoise", "anti-smearing", "manual"]);
+        "hdr": 26, 25, "hdrSwitch", OnOff;
+        "name": 44, 45, "OsdChannelName/name", Text;
+        "show_name": 44, 45, "OsdChannelName/enable", OnOff;
+        "show_time": 44, 45, "OsdDatetime/enable", OnOff;
+        "privacy_mask": 52, 53, "Shelter/enable", OnOff;
+    }
+    "light" {
+        "infrared": 208, 209, "state", Words("auto", "close");
+        "infrared_brightness": 208, 209, "IRLedBrightness", Range(0, 100);
+        "status_led": 208, 209, "lightState", Words("open", "close");
+        "bell_led": 208, 209, "doorbellLightState", Choice(&["auto", "open", "close", "keepOff"]);
+        "spotlight_brightness": 289, 290, "brightness_cur", Range(1, 100);
+        "spotlight_alarm_seconds": 289, 290, "duration", Range(1, 600);
+    }
+    "sound" {
+        "record_sound": 56, 57, "mainStream/audio", OnOff;
+        "volume": 264, 265, "volume", Range(0, 100);
+        "talk_volume": 264, 265, "talkAndReplyVolume", Range(0, 100);
+        "bell_volume": 264, 265, "visitorVolume", Range(0, 100);
+        "bell_loudspeaker": 264, 265, "visitorLoudspeaker", OnOff;
+        "warning_before_siren": 264, 265, "preAlarm", OnOff;
+    }
+    "detection" {
+        "motion_sensitivity": 46, 47, "sensInfoNew/sensitivityDefault", Range(1, 50);
+        "infrared_sensor": 212, 213, "enable", OnOff;
+        "infrared_sensor_sensitivity": 212, 213, "sensiValue", Range(1, 100);
+        "fewer_false_alarms": 212, 213, "reduceFalseAlarm", OnOff;
+        "cry_sensitivity": 299, 300, "cryDetectLevel", Range(1, 5);
+    }
+    "tracking" {
+        "tracking": 299, 300, "smartTrack", OnOff;
+        "tracking_back_after_lost": 299, 300, "smartTrackObjectDisappearDelay", Range(1, 300);
+        "tracking_back_after_still": 299, 300, "smartTrackObjectStopDelay", Range(1, 300);
+    }
+    "recording" {
+        "recording_after_seconds": 54, 55, "recordDelayTime", Range(8, 120);
+        "recording_file_minutes": 54, 55, "packageTime", Range(5, 60);
+        "overwrite": 54, 55, "cycle", OnOff;
+    }
+};
+
+const DETECTED: [(&str, &str, &str); 5] = [
+    ("people", "people_sensitivity", "people_seconds"),
+    ("vehicle", "vehicle_sensitivity", "vehicle_seconds"),
+    ("dog_cat", "animal_sensitivity", "animal_seconds"),
+    ("face", "face_sensitivity", "face_seconds"),
+    ("package", "package_sensitivity", "package_seconds"),
+];
+
+fn all_known() -> impl Iterator<Item = Known> {
+    let copy = |k: &Known| Known { ..*k };
+    let detected = DETECTED.iter().flat_map(|&(ai, sensitivity, seconds)| {
+        let known =
+            |id, path, allowed| Known { id, section: "detection", commands: (342, 343), ai: Some(ai), path, allowed };
+        [known(sensitivity, "sensitivity", Range(0, 100)), known(seconds, "stayTime", Range(0, 8))]
+    });
+    KNOWN.iter().map(copy).chain(detected)
+}
+
+impl Known {
+    fn question(&self, channel: u8) -> String {
+        self.ai.map_or_else(String::new, |ai| {
+            xml::body("AiDetectCfg", &format!("<chn>{channel}</chn>\n<type>{ai}</type>"))
+        })
+    }
+
+    fn read(&self, document: &Element) -> Option<Setting> {
+        let place = self.path.split('/').try_fold(document, |e, name| e.find(name))?;
+        let value = match self.allowed {
+            Words(on, _) => u8::from(place.text == on).to_string(),
+            _ if place.text.is_empty() && !matches!(self.allowed, Text) => return None,
+            _ => place.text.clone(),
+        };
+        let kind = match self.allowed {
+            OnOff | Words(..) => Kind::OnOff,
+            Range(from, to) => {
+                // Better what the camera says of itself, if it does.
+                let number = |name| document.number::<i32>(name);
+                match (number("min"), number("max")) {
+                    (Some(from), Some(to)) if from < to => Kind::Range(from, to),
+                    _ => Kind::Range(from, to),
+                }
+            }
+            Choice(all) => {
+                let mut all: Vec<_> = all.iter().map(|&c| c.to_owned()).collect();
+                if !all.contains(&value) {
+                    all.push(value.clone());
+                }
+                Kind::Choice(all)
+            }
+            Text => Kind::Text,
+        };
+        Some(Setting { id: self.id.into(), section: self.section.into(), kind, value })
+    }
+
+    fn write(&self, document: &mut Element, value: &str) -> bool {
+        let good = self.read(document).is_some_and(|now| match &now.kind {
+            Kind::OnOff => matches!(value, "0" | "1"),
+            Kind::Range(from, to) => value.parse().is_ok_and(|v: i32| (*from..=*to).contains(&v)),
+            Kind::Choice(all) => all.iter().any(|c| c == value),
+            Kind::Text => value.chars().count() <= 31 && !value.contains(char::is_control),
+        });
+        let place = self.path.split('/').try_fold(document, |e, name| e.find_mut(name));
+        let (true, Some(place)) = (good, place) else { return false };
+        place.text = match self.allowed {
+            Words(on, off) => if value == "1" { on } else { off }.to_owned(),
+            _ => value.to_owned(),
+        };
+        true
+    }
+}
+
+impl Camera {
+    /// Every setting that the camera has, of those that are known.
+    pub async fn settings(&self, channel: u8) -> Result<Vec<Setting>, Error> {
+        let mut settings = Vec::new();
+        let mut last: Option<((u32, Option<&str>), Option<Element>)> = None;
+        let mut read: Vec<((u32, Option<&str>), Option<Element>)> = Vec::new();
+        for known in all_known() {
+            let which = (known.commands.0, known.ai);
+            if last.as_ref().is_none_or(|(w, _)| *w != which) && !read.iter().any(|(w, _)| *w == which) {
+                let document = match self.ask(which.0, Some(channel), &known.question(channel)).await {
+                    Ok(d) => Some(d),
+                    Err(e @ (Error::Connection(_) | Error::Timeout)) if self.is_closed() => return Err(e),
+                    Err(_) => None,
+                };
+                read.extend(last.replace((which, document)));
+            }
+            let document = last.iter().chain(&read).find(|(w, _)| *w == which);
+            settings.extend(document.and_then(|(_, d)| known.read(d.as_ref()?)));
+        }
+        Ok(settings)
+    }
+
+    /// Changes a setting.
+    pub async fn set(&self, channel: u8, id: &str, value: &str) -> Result<(), Error> {
+        let known = all_known().find(|k| k.id == id).ok_or(Error::Unsupported)?;
+        let (get, set) = known.commands;
+        let mut document = self.ask(get, Some(channel), &known.question(channel)).await?;
+        if !known.write(&mut document, value) {
+            return Err(Error::Unsupported);
+        }
+        self.ask(set, Some(channel), &document.document()).await.map(drop)
+    }
+
+    /// The qualities that each stream can have: main and sub.
+    pub async fn qualities(&self, channel: u8) -> Result<[Vec<Encoding>; 2], Error> {
+        let document = self.ask(cmd::STREAMS, Some(channel), "").await?;
+        let mut qualities = [Vec::new(), Vec::new()];
+        for table in document.all("encodeTable") {
+            let to = match table.get("type") {
+                Some("mainStream") => &mut qualities[0],
+                Some("subStream") => &mut qualities[1],
+                _ => continue,
+            };
+            let list = |name: &str| -> Vec<u32> {
+                let text = table.get(name).unwrap_or("");
+                text.split(',').filter_map(|n| n.trim().parse().ok()).collect()
+            };
+            let (Some(width), Some(height)) = (table.number("width"), table.number("height")) else { continue };
+            for &fps in &list("framerateTable") {
+                for &kbps in &list("bitrateTable") {
+                    let one = Encoding { width, height, fps, kbps, codec: VideoCodec::H264, audio: false };
+                    if !to.contains(&one) {
+                        to.push(one);
+                    }
+                }
+            }
+        }
+        Ok(qualities)
+    }
+
+    /// Sets the size, the pictures per second and the bitrate of a stream. The rest stays as it was.
+    pub async fn set_quality(&self, channel: u8, quality: crate::Quality, to: &Encoding) -> Result<(), Error> {
+        let stream = quality.stream_type();
+        self.change((cmd::ENCODING, cmd::SET_ENCODING), channel, |d| {
+            let Some(s) = d.find_mut(stream) else { return false };
+            let values = [("width", to.width), ("height", to.height), ("frame", to.fps), ("bitRate", to.kbps)];
+            values.iter().all(|(name, value)| s.set(name, value))
+        })
+        .await
+    }
+}
+
+/// How a camera is doing. What it does not say is not there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    /// Percent of battery.
+    pub battery: Option<u8>,
+    /// Whether it is charging.
+    pub charging: Option<bool>,
+    /// The signal of the Wi-Fi, from 0 to 4, or in dBm if it is negative.
+    pub wifi: Option<i32>,
+    /// Megabytes of the card or the disks, and those that are free.
+    pub disk: Option<(u64, u64)>,
+    /// Whether its maker has a newer program for it.
+    pub update: Option<bool>,
+}
+
+impl Camera {
+    /// How it is doing.
+    pub async fn health(&self, channel: u8) -> Health {
+        let battery = self.ask(cmd::BATTERY, Some(channel), "").await.ok();
+        let wifi = self.ask(cmd::WIFI_SIGNAL, Some(channel), "").await.ok();
+        let disks = self.ask(cmd::DISKS, None, "").await.ok();
+        let firmware = self.ask(cmd::NEW_FIRMWARE, None, "").await.ok();
+        let disk = disks.and_then(|d| {
+            let of = |d: &Element, g, m| d.number::<u64>(g).unwrap_or(0) * 1000 + d.number::<u64>(m).unwrap_or(0);
+            let all = d.all("HddInfo");
+            let sum = |g, m| all.iter().map(|d| of(d, g, m)).sum::<u64>();
+            (!all.is_empty()).then(|| (sum("capacity", "capacityM"), sum("remainSize", "remainSizeM")))
+        });
+        Health {
+            battery: battery.as_ref().and_then(|b| b.number("batteryPercent")),
+            charging: battery.as_ref().and_then(|b| Some(b.get("chargeStatus")?.starts_with("charging"))),
+            wifi: wifi.and_then(|w| w.number("signal")),
+            disk,
+            update: firmware.and_then(|f| Some(f.number::<u8>("hasNewFirmware")? != 0)),
+        }
+    }
+
+    /// Starts the device again. It takes about a minute.
+    pub async fn reboot(&self) -> Result<(), Error> {
+        self.ask(cmd::REBOOT, None, "").await.map(drop)
+    }
+
+    /// Lets the device get the new program of its maker and put it.
+    pub async fn update(&self) -> Result<(), Error> {
+        self.ask(cmd::UPDATE, None, &xml::body("OnlineUpdate", "<needUpdate>1</needUpdate>")).await.map(drop)
+    }
+
+    /// Puts the clock of the device.
+    pub async fn set_clock(&self, now: crate::Moment) -> Result<(), Error> {
+        let mut document = self.ask(cmd::TIME, None, "").await?;
+        let ((y, m, d), (h, min, s)) = (now.date, now.time);
+        let small = [("month", m), ("day", d), ("hour", h), ("minute", min), ("second", s)];
+        if !document.set("year", y) || !small.iter().all(|(name, value)| document.set(name, value)) {
+            return Err(Error::Unsupported);
+        }
+        self.ask(cmd::SET_TIME, None, &document.document()).await.map(drop)
+    }
+
+    /// The things that it can say by itself: their numbers and names.
+    pub async fn replies(&self, channel: u8) -> Result<Vec<(u32, String)>, Error> {
+        let document = self.ask(cmd::REPLIES, Some(channel), "").await?;
+        let reply = |f: &Element| Some((f.number("id")?, f.get("fileName")?.to_owned()));
+        Ok(document.all("audioFileInfo").into_iter().filter_map(reply).collect())
+    }
+
+    /// Says one of them.
+    pub async fn reply(&self, channel: u8, id: u32) -> Result<(), Error> {
+        let inside = format!("<channelId>{channel}</channelId>\n<id>{id}</id>\n<timeout>0</timeout>");
+        self.ask(cmd::REPLY, Some(channel), &xml::body("audioFileInfo", &inside)).await.map(drop)
+    }
+}

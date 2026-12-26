@@ -4,6 +4,7 @@
 //! Written from [reolink_aio](https://github.com/starkillerOG/reolink_aio) (MIT), and from what the
 //! official app does for the live video and the talk, which that library does not have.
 
+mod adpcm;
 mod client;
 pub mod cmd;
 pub mod crypt;
@@ -11,11 +12,18 @@ pub mod frame;
 pub mod media;
 #[cfg(feature = "mock")]
 pub mod mock;
+mod ptz;
+mod recordings;
 pub mod settings;
+mod talk;
 pub mod xml;
 
+pub use adpcm::decode_adpcm;
 pub use client::{Camera, Device, Event, Live, Login, Quality};
 pub use media::{Media, VideoCodec};
+pub use ptz::{Preset, Turn};
+pub use recordings::{Moment, Recordings};
+pub use talk::Talk;
 
 /// What can go wrong with a camera.
 #[derive(Clone, Debug, thiserror::Error)]

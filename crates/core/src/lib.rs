@@ -16,7 +16,7 @@ pub use discover::discover;
 pub use fleet::Fleet;
 pub use garita_baichuan as baichuan;
 pub use garita_baichuan::settings::{Encoding, Encodings, Switch};
-pub use garita_baichuan::{Login, Media, Quality, VideoCodec};
+pub use garita_baichuan::{Login, Media, Quality, VideoCodec, decode_adpcm};
 pub use hub::{Hub, Pairing};
 pub use meter::{Measured, Meter};
 pub use remote::Remote;
@@ -33,6 +33,33 @@ pub enum Home {
 }
 
 impl Home {
+    /// The home of the settings: through a hub if they have one. Needs a tokio runtime.
+    pub fn open(store: Store) -> std::io::Result<Self> {
+        match store.load()?.hub {
+            Some(link) => {
+                let pairing: Pairing = link.parse().map_err(std::io::Error::other)?;
+                Ok(Self::Hub(Remote::start(pairing).map_err(std::io::Error::other)?))
+            }
+            None => Ok(Self::Here(Fleet::start(store)?)),
+        }
+    }
+
+    /// Sets the hub to use, or none, for the next time that the home is opened. The cameras added here
+    /// are kept for when there is no hub.
+    pub fn set_hub(store: &Store, hub: Option<&Pairing>) -> std::io::Result<()> {
+        let mut config = store.load()?;
+        config.hub = hub.map(Pairing::to_string);
+        store.save(&config)
+    }
+
+    /// The phone has another network: looks at once whether everything is still there.
+    pub fn retry(&self) {
+        match self {
+            Self::Here(f) => f.retry(),
+            Self::Hub(r) => r.retry(),
+        }
+    }
+
     /// Asks for something and waits for it.
     pub async fn ask(&self, request: Request) -> Response {
         match self {

@@ -88,6 +88,8 @@ struct State {
     settings: Mutex<HashMap<(u32, u8), String>>,
     /// Every message that changed something.
     asked: Mutex<Vec<(u32, String)>>,
+    /// What was said through the loudspeaker.
+    heard: Mutex<Vec<i16>>,
     events: broadcast::Sender<String>,
 }
 
@@ -106,6 +108,7 @@ impl Mock {
             model,
             settings: Mutex::default(),
             asked: Mutex::default(),
+            heard: Mutex::default(),
             events: broadcast::channel(16).0,
         });
         let shared = state.clone();
@@ -131,6 +134,77 @@ impl Mock {
     pub fn asked(&self) -> Vec<(u32, String)> {
         self.state.asked.lock().unwrap().clone()
     }
+}
+
+impl Mock {
+    /// The sound that was sent to the loudspeaker.
+    pub fn heard(&self) -> Vec<i16> {
+        self.state.heard.lock().unwrap().clone()
+    }
+}
+
+/// On the 1st and the 26th of every month there is something: two files, and somebody in the second.
+fn recordings(cmd: u32, asked: &Element, turn: &mut bool) -> Option<String> {
+    let n = |name| asked.number::<u32>(name);
+    let there = matches!(n("day"), Some(1 | 26));
+    Some(match cmd {
+        cmd::DAYS => {
+            let day = |i| format!("<dayType><index>{i}</index><type>normal</type></dayType>");
+            xml::body("DayRecords", &format!("<dayTypeList>{}{}</dayTypeList>", day(0), day(25)))
+        }
+        // The handle carries the date, for the next question.
+        cmd::FILES_OPEN | cmd::MOMENTS_OPEN => {
+            *turn = there;
+            let handle = format!("{}-{}-{}", n("year")?, n("month")?, n("day")?);
+            xml::body("FileInfoList", &format!("<handle>{handle}</handle><fileHandle>{handle}</fileHandle>"))
+        }
+        cmd::FILES_NEXT | cmd::MOMENTS_NEXT => {
+            let date: Vec<u32> =
+                asked.get("handle").or(asked.get("fileHandle"))?.split('-').filter_map(|n| n.parse().ok()).collect();
+            let date = format!("<year>{}</year><month>{}</month><day>{}</day>", date[0], date[1], date[2]);
+            let asked = Element::parse(&format!("<a>{date}</a>")).ok()?;
+            let there = std::mem::take(turn);
+            let files = if there { vec![((8, 0), (8, 5)), ((18, 30), (18, 42))] } else { Vec::new() };
+            let write = |(a, b): &((u32, u32), (u32, u32))| {
+                let times = when_of(&asked, "startTime", *a) + &when_of(&asked, "endTime", *b);
+                format!("<FileInfo><name>f</name><streamType>mainStream</streamType>{times}</FileInfo>")
+            };
+            if cmd == cmd::FILES_NEXT {
+                xml::body("FileInfoList", &files.iter().map(write).collect::<String>())
+            } else if !there {
+                xml::body("alarmVideoInfo", "<bFinished>1</bFinished><alarmVideoList/>")
+            } else {
+                let times = when_of(&asked, "startTime", (18, 31)) + &when_of(&asked, "endTime", (18, 32));
+                let video = format!(
+                    "<alarmVideo><fileName>01x</fileName><alarmType>md, people</alarmType>{times}</alarmVideo>"
+                );
+                let list = format!("<bFinished>1</bFinished><alarmVideoList>{video}</alarmVideoList>");
+                xml::body("alarmVideoInfo", &list)
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn when_of(date: &Element, name: &str, (h, m): (u32, u32)) -> String {
+    let n = |name| date.number::<u32>(name).unwrap_or(0);
+    format!(
+        "<{name}><year>{}</year><month>{}</month><day>{}</day><hour>{h}</hour><minute>{m}</minute>\
+         <second>0</second></{name}>",
+        n("year"),
+        n("month"),
+        n("day")
+    )
+}
+
+/// How long what is asked for lasts, in seconds.
+fn length(asked: &Element) -> u64 {
+    let second = |name| {
+        let t = asked.find(name)?;
+        let n = |name| t.number::<u64>(name);
+        Some(n("day")? * 86400 + n("hour")? * 3600 + n("minute")? * 60 + n("second")?)
+    };
+    second("endTime").zip(second("startTime")).map_or(0, |(end, start)| end.saturating_sub(start).min(3600))
 }
 
 impl State {
@@ -169,6 +243,60 @@ impl State {
                      <videoEncType>{codec}</videoEncType><frame>{fps}</frame><bitRate>256</bitRate></subStream>"
                 ),
             ),
+            26 => xml::body(
+                "VideoInput",
+                &format!(
+                    "<channelId>{channel}</channelId><bright>128</bright><contrast>120</contrast>\
+                     <saturation>128</saturation><sharpen>100</sharpen>"
+                ),
+            )
+            .replace("</body>", "<InputAdvanceCfg><DayNight><mode>auto</mode></DayNight></InputAdvanceCfg></body>"),
+            208 => xml::body("LedState", "<channelId>0</channelId><state>auto</state><lightState>open</lightState>"),
+            264 => xml::body("AudioCfg", "<channelId>0</channelId><volume>80</volume>"),
+            46 => xml::body("MD", "<sensInfoNew><sensitivityDefault>30</sensitivityDefault></sensInfoNew>"),
+            342 => xml::body(
+                "AiDetectCfg",
+                "<chn>0</chn><type>people</type><sensitivity>60</sensitivity><stayTime>0</stayTime>",
+            ),
+            cmd::STREAMS => xml::body(
+                "StreamInfoList",
+                &format!(
+                    "<StreamInfo><channelBits>1</channelBits><encodeTable><type>mainStream</type><width>{w}</width>\
+                     <height>{h}</height><framerateTable>25,20,15</framerateTable><bitrateTable>4096,6144</bitrateTable>\
+                     </encodeTable></StreamInfo>"
+                ),
+            ),
+            cmd::PRESETS => xml::body(
+                "PtzPreset",
+                "<channelId>0</channelId><presetList><preset><id>1</id><name>Gate</name></preset>\
+                 <preset><id>2</id><name>Road</name></preset></presetList>",
+            ),
+            cmd::ZOOM => {
+                xml::body("PtzZoomFocus", "<zoom><curPos>3</curPos><minPos>0</minPos><maxPos>33</maxPos></zoom>")
+            }
+            cmd::TALK_ABILITY => xml::body(
+                "TalkAbility",
+                "<duplexList><duplex>FDX</duplex></duplexList><audioStreamModeList><audioStreamMode>followVideoStream\
+                 </audioStreamMode></audioStreamModeList><audioConfigList><audioConfig><audioType>adpcm</audioType>\
+                 <sampleRate>16000</sampleRate><samplePrecision>16</samplePrecision><lengthPerEncoder>1024\
+                 </lengthPerEncoder><soundTrack>mono</soundTrack></audioConfig></audioConfigList>",
+            ),
+            cmd::WIFI_SIGNAL => xml::body("WifiSignal", "<signal>4</signal>"),
+            cmd::DISKS => xml::body(
+                "HddInfoList",
+                "<HddInfo><capacity>119</capacity><capacityM>200</capacityM><remainSize>40</remainSize>\
+                 <remainSizeM>100</remainSizeM></HddInfo>",
+            ),
+            cmd::NEW_FIRMWARE => xml::body("firmware", "<hasNewFirmware>0</hasNewFirmware>"),
+            cmd::TIME => xml::body(
+                "SystemGeneral",
+                "<timeZone>-3600</timeZone><osdFormat>DMY</osdFormat><timeFormat>0</timeFormat><year>2020</year>\
+                 <month>1</month><day>1</day><hour>0</hour><minute>0</minute><second>0</second>",
+            ),
+            cmd::REPLIES => xml::body(
+                "audioFileInfoList",
+                "<audioFileInfo><id>5</id><fileName>Leave it at the door</fileName></audioFileInfo>",
+            ),
             _ => return None,
         })
     }
@@ -198,6 +326,7 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
     let mut lives: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
     let mut events = None::<broadcast::Receiver<String>>;
     let mut entered = false;
+    let mut search = false;
     loop {
         while let Some(m) = frame::decode(&mut buf)? {
             let (cmd, id) = (m.header.cmd, m.header.id);
@@ -210,6 +339,11 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
                 }
                 String::from_utf8_lossy(&data).into_owned()
             };
+            if cmd == cmd::TALK && entered {
+                // 01wb, the length twice, a mark, the state and the sound.
+                state.heard.lock().unwrap().extend(crate::decode_adpcm(m.body.get(8..).unwrap_or_default()));
+                continue;
+            }
             let body = open(&m.body);
             let channel = (id as u8).wrapping_sub(1);
             let reply = match cmd {
@@ -249,10 +383,32 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
                     all
                 }
                 cmd::LIVE_START => {
-                    lives.insert(id & 0xff, tokio::spawn(play(state.clone(), key.clone(), id, to.clone())));
+                    lives
+                        .insert(id & 0xff, tokio::spawn(play(state.clone(), key.clone(), (cmd, id), to.clone(), None)));
                     packet(cmd, id, 200, &[], &[])
                 }
                 cmd::LIVE_STOP => {
+                    if let Some(live) = lives.remove(&(id & 0xff)) {
+                        live.abort();
+                    }
+                    packet(cmd, id, 200, &[], &[])
+                }
+                cmd::DAYS | cmd::FILES_OPEN | cmd::FILES_NEXT | cmd::MOMENTS_OPEN | cmd::MOMENTS_NEXT => {
+                    let answer = recordings(cmd, &Element::parse(&body)?, &mut search);
+                    packet(cmd, id, 200, &[], &sealed(&answer.unwrap_or_default()))
+                }
+                cmd::FILES_CLOSE | cmd::MOMENTS_CLOSE | cmd::TALK_START | cmd::TALK_STOP => {
+                    packet(cmd, id, 200, &[], &[])
+                }
+                cmd::PLAY => {
+                    let seconds = length(&Element::parse(&body)?);
+                    let playing = play(state.clone(), key.clone(), (cmd, id), to.clone(), Some(seconds));
+                    if let Some(old) = lives.insert(id & 0xff, tokio::spawn(playing)) {
+                        old.abort();
+                    }
+                    packet(cmd, id, 200, &[], &[])
+                }
+                cmd::PLAY_STOP => {
                     if let Some(live) = lives.remove(&(id & 0xff)) {
                         live.abort();
                     }
@@ -264,7 +420,11 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
                         cmd::SET_PUSH => Some(cmd::PUSH),
                         cmd::SET_SIREN_ON_ALARM => Some(cmd::SIREN_ON_ALARM),
                         cmd::SET_RECORDING => Some(cmd::RECORDING),
-                        cmd::SIREN | cmd::SPOTLIGHT => None,
+                        25 | 45 | 47 | 209 | 265 | 343 => Some(cmd ^ if cmd == 25 { 3 } else { 1 }),
+                        cmd::SET_ENCODING => Some(cmd::ENCODING),
+                        cmd::SET_TIME => Some(cmd::TIME),
+                        cmd::SIREN | cmd::SPOTLIGHT | cmd::PTZ | cmd::PTZ_PRESET | cmd::SET_ZOOM => None,
+                        cmd::REBOOT | cmd::REPLY | cmd::UPDATE => None,
                         _ => {
                             let (status, body) = match state.setting(cmd, channel) {
                                 Some(s) => (200, sealed(&s)),
@@ -303,8 +463,15 @@ async fn serve(mut stream: TcpStream, state: Arc<State>) -> Result<(), Error> {
 const BINARY: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<Extension version=\"1.1\">\n\
     <binaryData>1</binaryData>\n</Extension>\n";
 
-/// Sends the video at its pace, with the start of every message encrypted, as new cameras do.
-async fn play(state: Arc<State>, key: SessionKey, id: u32, to: mpsc::Sender<Vec<u8>>) {
+/// Sends the video at its pace, or some seconds of it as fast as it goes. The start of every message is
+/// encrypted, as new cameras do.
+async fn play(
+    state: Arc<State>,
+    key: SessionKey,
+    (cmd, id): (u32, u32),
+    to: mpsc::Sender<Vec<u8>>,
+    seconds: Option<u64>,
+) {
     let model = &state.model;
     let every = Duration::from_micros(1_000_000 / u64::from(model.fps.max(1)));
     let mut tick = tokio::time::interval(every);
@@ -312,7 +479,14 @@ async fn play(state: Arc<State>, key: SessionKey, id: u32, to: mpsc::Sender<Vec<
     media::write_info(&mut wire, model.size.0, model.size.1, model.fps);
     let (mut micros, mut heard, mut n) = (0u64, 0u64, 0usize);
     loop {
-        tick.tick().await;
+        match seconds {
+            None => drop(tick.tick().await),
+            Some(s) if micros < s * 1_000_000 => {}
+            Some(_) => {
+                let _ = to.send(packet(cmd, id, 200, &[], &[])).await;
+                return;
+            }
+        }
         let p = &model.video[n % model.video.len()];
         media::write_video(&mut wire, model.codec, p.key, micros as u32, &p.data);
         while !model.sound.is_empty() && heard <= micros {
@@ -327,7 +501,7 @@ async fn play(state: Arc<State>, key: SessionKey, id: u32, to: mpsc::Sender<Vec<
             key.encrypt(&mut extension);
             let mut part = part.to_vec();
             key.encrypt(&mut part[..secret]);
-            if to.send(packet(cmd::LIVE_START, id, 200, &extension, &part)).await.is_err() {
+            if to.send(packet(cmd, id, 200, &extension, &part)).await.is_err() {
                 return;
             }
         }

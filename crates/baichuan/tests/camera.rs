@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use garita_baichuan::mock::{Mock, Model};
-use garita_baichuan::settings::Switch;
-use garita_baichuan::{Camera, Error, Event, Login, Media, Quality, VideoCodec, cmd};
+use garita_baichuan::settings::{Kind, Setting, Switch};
+use garita_baichuan::{Camera, Error, Event, Login, Media, Preset, Quality, Recordings, Turn, VideoCodec, cmd};
 
 async fn camera(model: Model) -> (Mock, Camera) {
     let mock = Mock::start("127.0.0.1:0", model).await.unwrap();
@@ -113,4 +113,93 @@ async fn it_is_known_when_the_camera_goes() {
     while live.next().await.is_some() {}
     assert!(camera.is_closed());
     assert!(matches!(camera.is_on(0, Switch::Email).await, Err(Error::Connection(_))));
+}
+
+#[tokio::test]
+async fn settings_are_read_and_written() {
+    let (_mock, camera) = camera(Model::default()).await;
+    let all = camera.settings(0).await.unwrap();
+    let get = |all: &[Setting], id: &str| all.iter().find(|s| s.id == id).cloned();
+    assert_eq!(get(&all, "bright").unwrap().value, "128");
+    assert_eq!(get(&all, "infrared").unwrap().kind, Kind::OnOff);
+    assert_eq!(get(&all, "people_sensitivity").unwrap().value, "60");
+    assert_eq!(get(&all, "volume").unwrap().kind, Kind::Range(0, 100));
+    assert!(get(&all, "hue").is_none(), "what it does not have is not there");
+    for (id, value) in [("bright", "90"), ("day_night", "color"), ("infrared", "0"), ("volume", "20")] {
+        camera.set(0, id, value).await.unwrap();
+        assert_eq!(get(&camera.settings(0).await.unwrap(), id).unwrap().value, value);
+    }
+    for (id, value) in [("bright", "300"), ("day_night", "purple"), ("infrared", "auto"), ("hue", "1"), ("no", "1")] {
+        assert!(matches!(camera.set(0, id, value).await, Err(Error::Unsupported)), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn quality_is_changed() {
+    let (_mock, camera) = camera(Model::default()).await;
+    let [main, sub] = camera.qualities(0).await.unwrap();
+    assert_eq!((main.len(), sub.len()), (6, 0));
+    camera.set_quality(0, Quality::Main, &main[5]).await.unwrap();
+    let now = camera.encodings(0).await.unwrap();
+    assert_eq!((now.main.as_ref().unwrap().fps, now.main.unwrap().kbps), (15, 6144));
+    assert_eq!(now.sub.unwrap().kbps, 256);
+}
+
+#[tokio::test]
+async fn it_turns_and_remembers_places() {
+    let (mock, camera) = camera(Model::default()).await;
+    camera.turn_to(0, Turn::LeftUp, 200).await.unwrap();
+    camera.turn_to(0, Turn::Stop, 1).await.unwrap();
+    assert!(mock.asked()[0].1.contains("<command>leftUp</command>\n<speed>64</speed>"));
+    assert_eq!(camera.presets(0).await.unwrap()[1], Preset { id: 2, name: "Road".into() });
+    camera.go_to(0, 2).await.unwrap();
+    assert!(mock.asked()[2].1.contains("toPos"));
+    assert_eq!(camera.zoom(0).await.unwrap(), (3, 0, 33));
+}
+
+#[tokio::test]
+async fn recordings_are_found_and_played_at_the_pace_of_who_watches() {
+    let (mock, camera) = camera(Model::default()).await;
+    assert_eq!(camera.recorded_days(0, 2026, 12).await.unwrap(), [1, 26]);
+    let day = camera.recordings(0, (2026, 12, 26), Quality::Main).await.unwrap();
+    assert_eq!((day.files.len(), day.events.len()), (2, 1));
+    assert_eq!(day.files[1].0.to_string(), "2026-12-26T18:30:00");
+    assert_eq!(day.events[0].2, ["motion", "people"]);
+    assert_eq!(camera.recordings(0, (2026, 12, 25), Quality::Main).await.unwrap(), Recordings::default());
+
+    let own = Camera::connect(&login(&mock, "secret")).await.unwrap();
+    let (start, end) = (day.files[0].0, "2026-12-26T08:00:20".parse().unwrap());
+    let mut play = own.play(0, start, end, Quality::Main).await.unwrap();
+    // Whoever watches stops for a moment: nothing is lost.
+    let mut pictures = 0u32;
+    while let Some(piece) = play.next().await {
+        if let Media::Video { micros, .. } = piece {
+            assert_eq!(micros, pictures * 50_000);
+            pictures += 1;
+            if pictures == 100 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    }
+    assert_eq!(pictures, 400, "20 seconds of 20 pictures, and then it ends");
+}
+
+#[tokio::test]
+async fn what_is_said_is_heard() {
+    let (mock, camera) = camera(Model::default()).await;
+    let mut talk = camera.talk(0).await.unwrap();
+    assert_eq!(talk.rate(), 16000);
+    let voice: Vec<i16> = (0..8192).map(|i| ((f64::from(i) * 0.05).sin() * 6000.0) as i16).collect();
+    for some in voice.chunks(300) {
+        talk.say(some).await.unwrap();
+    }
+    // Something with an answer, so that all of it has arrived.
+    let health = camera.health(0).await;
+    let heard = mock.heard();
+    assert_eq!(heard.len(), voice.len());
+    assert!(heard.iter().zip(&voice).skip(200).all(|(a, b)| (i32::from(*a) - i32::from(*b)).abs() < 1000));
+    assert_eq!((health.wifi, health.disk, health.update), (Some(4), Some((119_200, 40_100)), Some(false)));
+    assert_eq!(camera.replies(0).await.unwrap(), [(5, "Leave it at the door".to_owned())]);
+    camera.set_clock("2026-12-26T10:20:30".parse().unwrap()).await.unwrap();
+    assert!(mock.asked().last().unwrap().1.contains("<year>2026</year>"));
 }
