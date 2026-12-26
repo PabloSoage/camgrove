@@ -1,0 +1,374 @@
+//! `garita`: the cameras from the terminal, and the hub.
+
+use std::error::Error;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use garita_core::baichuan::mock::{Mock, Model};
+use garita_core::*;
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+/// Reolink cameras from the terminal, and the hub that looks after them.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    /// Where the settings are. They have the passwords of the cameras.
+    #[arg(long, env = "GARITA_CONFIG", global = true)]
+    config: Option<PathBuf>,
+    /// Use a hub instead: the link it gives.
+    #[arg(long, env = "GARITA_HUB", hide_env_values = true, global = true)]
+    hub: Option<String>,
+    #[command(subcommand)]
+    what: What,
+}
+
+#[derive(Subcommand)]
+enum What {
+    /// Look after the cameras, always on, and let the apps in.
+    Hub {
+        /// Where to listen.
+        #[arg(long, default_value = "0.0.0.0:9443")]
+        listen: String,
+        /// How the apps get to this computer from where they are: a name or address, and the port.
+        #[arg(long)]
+        address: String,
+        /// Let one more phone in, with this name, and show its link.
+        #[arg(long)]
+        pair: Option<String>,
+    },
+    /// Look for cameras in this network.
+    Find,
+    /// Add a camera or a recorder. The password is asked, or taken from GARITA_PASSWORD.
+    Add {
+        /// Its address.
+        host: String,
+        /// Its port.
+        #[arg(long, default_value_t = 9000)]
+        port: u16,
+        /// Who enters.
+        #[arg(long, default_value = "admin")]
+        user: String,
+    },
+    /// Forget a camera or a recorder.
+    Remove {
+        /// Its identifier, as `list` says.
+        device: String,
+    },
+    /// The cameras, and what is on in each.
+    List,
+    /// Put cameras in a group, or take the group away if none is given.
+    Group {
+        /// Its name.
+        name: String,
+        /// The cameras.
+        cameras: Vec<CameraId>,
+    },
+    /// Leave cameras out of something when it is for all, or for a group.
+    LeaveOut {
+        /// Of what.
+        action: What2,
+        /// The cameras. None: nobody is left out.
+        cameras: Vec<CameraId>,
+    },
+    /// Turn something on in all the cameras, or in some.
+    On(Turn),
+    /// Turn something off in all the cameras, or in some.
+    Off(Turn),
+    /// Save a photo of now.
+    Photo {
+        /// The camera.
+        camera: CameraId,
+        /// Where.
+        file: PathBuf,
+    },
+    /// Watch a stream for a while and say what it really is.
+    Quality {
+        /// The camera.
+        camera: CameraId,
+        /// For how many seconds.
+        #[arg(long, default_value_t = 5)]
+        seconds: u64,
+        /// Also save the video as it comes, without converting it.
+        #[arg(long)]
+        save: Option<PathBuf>,
+    },
+    /// Say what the cameras see, as it happens.
+    Watch,
+    /// Pretend to be some cameras, to try the apps. The password is `secret`.
+    Demo {
+        /// The first port. The next cameras are in the next ones.
+        #[arg(long, default_value_t = 9000)]
+        port: u16,
+        /// Where to listen.
+        #[arg(long, default_value = "127.0.0.1")]
+        listen: String,
+        /// An H.264 or H.265 file with only the video, to show it.
+        #[arg(long)]
+        video: Option<PathBuf>,
+        /// Its size, as in `1920x1080`.
+        #[arg(long, default_value = "1280x720")]
+        size: String,
+        /// Its pictures per second.
+        #[arg(long, default_value_t = 15)]
+        fps: u8,
+        /// An AAC file (ADTS), to hear it.
+        #[arg(long)]
+        sound: Option<PathBuf>,
+        /// A JPEG photo.
+        #[arg(long)]
+        photo: Option<PathBuf>,
+        /// See somebody every so many seconds.
+        #[arg(long)]
+        alert_every: Option<u64>,
+    },
+}
+
+#[derive(clap::Args)]
+struct Turn {
+    /// What.
+    action: What2,
+    /// Only a group.
+    #[arg(long, conflicts_with = "cameras")]
+    group: Option<String>,
+    /// Only these cameras. Without them, all.
+    cameras: Vec<CameraId>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum What2 {
+    /// The siren, now.
+    Siren,
+    /// The spotlight, now.
+    Spotlight,
+    /// The siren when something is seen.
+    SirenOnAlarm,
+    /// The e-mails.
+    Email,
+    /// The notifications of the maker's app.
+    Push,
+    /// Recording.
+    Recording,
+}
+
+impl From<What2> for Action {
+    fn from(w: What2) -> Self {
+        match w {
+            What2::Siren => Self::Siren,
+            What2::Spotlight => Self::Spotlight,
+            What2::SirenOnAlarm => Self::SirenOnAlarm,
+            What2::Email => Self::Email,
+            What2::Push => Self::Push,
+            What2::Recording => Self::Recording,
+        }
+    }
+}
+
+/// Threads only cost memory: what this does fits in one, and in another for the encryption.
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() {
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_env("GARITA_LOG").unwrap_or_else(|_| "warn,garita=info".into());
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    if let Err(e) = run(Cli::parse()).await {
+        eprintln!("garita: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn settings() -> PathBuf {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let folder = if cfg!(windows) {
+        var("APPDATA")
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
+    };
+    folder.unwrap_or_default().join("garita/hub.json")
+}
+
+async fn ask(home: &Home, request: Request) -> Result<Response> {
+    match home.ask(request).await {
+        Response::Problem(p) => Err(p.into()),
+        other => Ok(other),
+    }
+}
+
+async fn run(cli: Cli) -> Result {
+    if let What::Demo { .. } = cli.what {
+        return demo(cli.what).await;
+    }
+    if let What::Find = cli.what {
+        discover().await.iter().for_each(|a| println!("{a}"));
+        return Ok(());
+    }
+    let store = || Store::new(cli.config.clone().unwrap_or_else(settings), None);
+    let home = match &cli.hub {
+        Some(link) => Home::Hub(Remote::start(link.parse().map_err(|_| "that is not the link of a hub")?)?),
+        None => Home::Here(Fleet::start(store())?),
+    };
+    match cli.what {
+        What::Hub { listen, address, pair } => {
+            let Home::Here(fleet) = home else { return Err("a hub cannot be the app of another".into()) };
+            let hub = Hub::bind(fleet, &listen).await?;
+            let name = pair.or_else(|| hub.phones().is_empty().then(|| "first".to_owned()));
+            if let Some(name) = name {
+                let link = hub.pair(&name, &address)?.to_string();
+                println!(
+                    "{}\nOpen this in the app of \"{name}\". Whoever has it can see the cameras.\n{link}",
+                    qr(&link)?
+                );
+            }
+            eprintln!("Listening on {listen}. Ctrl+C to stop.");
+            tokio::select! {
+                () = hub.serve() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        What::Add { host, port, user } => {
+            let password = match std::env::var("GARITA_PASSWORD") {
+                Ok(p) => p,
+                Err(_) => {
+                    eprint!("Password of {user} in {host} (it will be seen): ");
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line)?;
+                    line.trim_end_matches(['\r', '\n']).to_owned()
+                }
+            };
+            ask(&home, Request::AddDevice(Login { host, port, user, password })).await?;
+            list(&home).await?;
+        }
+        What::Remove { device } => drop(ask(&home, Request::RemoveDevice(device)).await?),
+        What::List => list(&home).await?,
+        What::Group { name, cameras } => drop(ask(&home, Request::SetGroup(name, cameras)).await?),
+        What::LeaveOut { action, cameras } => drop(ask(&home, Request::SetLeftOut(action.into(), cameras)).await?),
+        What::On(t) => turn(&home, t, true).await?,
+        What::Off(t) => turn(&home, t, false).await?,
+        What::Photo { camera, file } => {
+            if let Response::Photo(p) = ask(&home, Request::Photo(camera, Quality::Main)).await? {
+                std::fs::write(file, p)?;
+            }
+        }
+        What::Quality { camera, seconds, save } => quality(&home, camera, Duration::from_secs(seconds), save).await?,
+        What::Watch => {
+            let mut news = home.news();
+            while let Ok(n) = news.recv().await {
+                match n {
+                    News::Alert(a) => println!("{}: {}", a.name, a.seen.join(", ")),
+                    News::Hub(Some(p)) => println!("The hub: {p}"),
+                    _ => {}
+                }
+            }
+        }
+        What::Find | What::Demo { .. } => unreachable!("done before"),
+    }
+    Ok(())
+}
+
+fn qr(text: &str) -> Result<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L)?;
+    // Terminals are dark: the light parts are the ones drawn.
+    Ok(code.render().dark_color(Dense1x2::Dark).light_color(Dense1x2::Light).build())
+}
+
+async fn list(home: &Home) -> Result {
+    // What is on also waits for the cameras that are connecting.
+    let Response::Switches(on) = ask(home, Request::Switches(Target::All)).await? else { return Ok(()) };
+    let Response::Home(info) = ask(home, Request::Home).await? else { return Ok(()) };
+    for d in &info.devices {
+        let state = d.problem.map_or_else(|| format!("{} {}", d.model, d.firmware), |p| p.to_string());
+        println!("{}  {} ({}): {state}", d.id, d.name, d.host);
+        for c in info.cameras.iter().filter(|c| c.id.device == d.id) {
+            let on: Vec<_> = on.get(&c.id).into_iter().flatten().filter(|(_, on)| **on).collect();
+            let on: Vec<_> = on.iter().map(|(a, _)| format!("{a:?}")).collect();
+            println!("  {}  {}  [{}]", c.id, c.name, on.join(", "));
+        }
+    }
+    for (name, cameras) in &info.groups {
+        let cameras: Vec<_> = cameras.iter().map(CameraId::to_string).collect();
+        println!("group {name}: {}", cameras.join(" "));
+    }
+    Ok(())
+}
+
+async fn turn(home: &Home, turn: Turn, on: bool) -> Result {
+    let to = match (turn.group, turn.cameras) {
+        (Some(g), _) => Target::Group(g),
+        (None, c) if !c.is_empty() => Target::These(c),
+        _ => Target::All,
+    };
+    let Response::Done(done) = ask(home, Request::Do { action: turn.action.into(), on, to }).await? else {
+        return Ok(());
+    };
+    for (id, problem) in &done {
+        println!("{id}: {}", problem.map_or_else(|| "done".to_owned(), |p| p.to_string()));
+    }
+    match done.values().flatten().count() {
+        0 => Ok(()),
+        n => Err(format!("{n} of {} could not", done.len()).into()),
+    }
+}
+
+async fn quality(home: &Home, camera: CameraId, time: Duration, save: Option<PathBuf>) -> Result {
+    if let Response::Encodings(e) = ask(home, Request::Encodings(camera.clone())).await? {
+        for (name, set) in [("main", e.main), ("sub", e.sub)] {
+            if let Some(s) = set {
+                println!("{name} is set to {}x{} {:?}, {} fps, {} kbit/s", s.width, s.height, s.codec, s.fps, s.kbps);
+            }
+        }
+    }
+    for (name, quality) in [("main", Quality::Main), ("sub", Quality::Sub)] {
+        let mut file = match &save {
+            Some(p) if quality == Quality::Main => Some(std::fs::File::create(p)?),
+            _ => None,
+        };
+        let mut live = home.live(&camera, quality).await?;
+        let mut meter = Meter::default();
+        let end = tokio::time::Instant::now() + time;
+        while let Ok(Some(piece)) = tokio::time::timeout_at(end, live.recv()).await {
+            meter.see(&piece);
+            if let (Some(f), Media::Video { data, .. }) = (&mut file, &piece) {
+                f.write_all(data)?;
+            }
+        }
+        let m = meter.measured();
+        let codec = m.codec.map_or_else(|| "nothing".to_owned(), |c| format!("{c:?}"));
+        let audio = if m.audio { "with sound" } else { "without sound" };
+        println!("{name} really is {}x{} {codec}, {:.1} fps, {} kbit/s, {audio}", m.width, m.height, m.fps, m.kbps);
+    }
+    Ok(())
+}
+
+async fn demo(what: What) -> Result {
+    let What::Demo { port, listen, video, size, fps, sound, photo, alert_every } = what else { return Ok(()) };
+    let mut model = Model::default();
+    if let Some(path) = video {
+        let (codec, pictures) = Model::pictures(&std::fs::read(path)?).ok_or("that is not H.264 nor H.265")?;
+        (model.codec, model.video) = (codec, pictures.into());
+        let (w, h) = size.split_once('x').ok_or("the size is like 1920x1080")?;
+        (model.size, model.fps) = ((w.parse()?, h.parse()?), fps);
+    }
+    if let Some(path) = sound {
+        model.sound = Model::adts(&std::fs::read(path)?).into();
+    }
+    if let Some(path) = photo {
+        model.photo = std::fs::read(path)?.into();
+    }
+    let mut mocks = Vec::new();
+    for (i, (name, channels)) in [("Gate", 1), ("Yard", 3)].into_iter().enumerate() {
+        let model = Model { name: name.into(), channels, ..model.clone() };
+        let mock = Mock::start(&format!("{listen}:{}", port + i as u16), model).await?;
+        println!("{name}: {listen}:{}, with {channels} cameras. admin / secret", mock.port);
+        mocks.push(mock);
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(alert_every.unwrap_or(3600).max(1)));
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => mocks.iter().for_each(|m| m.see(0, "MD", "people")),
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+        }
+    }
+}

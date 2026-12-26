@@ -336,3 +336,43 @@ async fn play(state: Arc<State>, key: SessionKey, id: u32, to: mpsc::Sender<Vec<
         micros += every.as_micros() as u64;
     }
 }
+
+impl Model {
+    /// Cuts a raw H.264 or H.265 file in pictures, with one slice in each.
+    pub fn pictures(file: &[u8]) -> Option<(VideoCodec, Vec<Picture>)> {
+        let mut starts: Vec<usize> =
+            file.windows(3).enumerate().filter(|(_, w)| *w == [0, 0, 1]).map(|(i, _)| i).collect();
+        let codec = match file.get(*starts.first()? + 3)? & 0x7f {
+            0x40 | 0x46 => VideoCodec::H265,
+            _ => VideoCodec::H264,
+        };
+        starts.push(file.len());
+        let (mut pictures, mut data) = (Vec::new(), BytesMut::new());
+        for unit in starts.windows(2) {
+            let unit = &file[unit[0]..unit[1]];
+            let Some(&first) = unit.get(3) else { continue };
+            let (slice, key) = match codec {
+                VideoCodec::H264 => (matches!(first & 31, 1 | 5), first & 31 == 5),
+                VideoCodec::H265 => (first >> 1 & 63 < 32, (16..24).contains(&(first >> 1 & 63))),
+            };
+            data.extend_from_slice(&[0]);
+            data.extend_from_slice(unit);
+            if slice {
+                pictures.push(Picture { key, data: data.split().freeze() });
+            }
+        }
+        pictures.first().is_some_and(|p| p.key).then_some((codec, pictures))
+    }
+
+    /// Cuts an ADTS file in its pieces.
+    pub fn adts(mut file: &[u8]) -> Vec<Bytes> {
+        let mut pieces = Vec::new();
+        while let [0xff, _, _, a, b, c, ..] = *file {
+            let len = usize::from(a & 3) << 11 | usize::from(b) << 3 | usize::from(c >> 5);
+            let Some((piece, rest)) = file.split_at_checked(len).filter(|_| len > 7) else { break };
+            pieces.push(Bytes::copy_from_slice(piece));
+            file = rest;
+        }
+        pieces
+    }
+}

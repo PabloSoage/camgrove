@@ -173,6 +173,14 @@ async fn read_message<R: AsyncRead + Unpin>(read: &mut R, buf: &mut BytesMut) ->
     }
 }
 
+/// A header alone asks for the nonce. 0xdc12 says that AES is known here.
+fn hello() -> Vec<u8> {
+    let mut out = Vec::new();
+    let id = 1 << 8 | u32::from(DEVICE);
+    Header { cmd: cmd::LOGIN, len: 0, id, status: 0xdc12, class: CLASS_LEGACY, offset: 0 }.write(&mut out);
+    out
+}
+
 fn device_of(login: &Element) -> Device {
     let info = login.find("DeviceInfo");
     let number = |name| info.and_then(|i| i.number::<u8>(name)).unwrap_or(0);
@@ -192,17 +200,23 @@ impl Camera {
         timeout(CONNECT, Self::start(read, write, login)).await.map_err(|_| Error::Timeout)?
     }
 
+    /// Whether a camera answers at an address. It does not try to enter.
+    pub async fn answers(address: impl tokio::net::ToSocketAddrs, wait: Duration) -> bool {
+        let ask = async {
+            let mut stream = TcpStream::connect(address).await?;
+            stream.write_all(&hello()).await?;
+            read_message(&mut stream, &mut BytesMut::new()).await
+        };
+        matches!(timeout(wait, ask).await, Ok(Ok(m)) if m.header.cmd == cmd::LOGIN)
+    }
+
     async fn start<R, W>(mut read: R, mut write: W, login: &Login) -> Result<Self, Error>
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
         let mut buf = BytesMut::with_capacity(64 << 10);
-        // A header alone asks for the nonce. 0xdc12 says that AES is known here.
-        let mut hello = Vec::new();
-        let id = 1 << 8 | u32::from(DEVICE);
-        Header { cmd: cmd::LOGIN, len: 0, id, status: 0xdc12, class: CLASS_LEGACY, offset: 0 }.write(&mut hello);
-        write.write_all(&hello).await?;
+        write.write_all(&hello()).await?;
         let m = read_message(&mut read, &mut buf).await?;
         let offered = Element::parse(&text(m.body.to_vec(), None, m.header.xor_offset())?)?;
         let account = offered.get("sigVer") == Some("v3");

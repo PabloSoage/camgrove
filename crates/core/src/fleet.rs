@@ -1,0 +1,474 @@
+//! Looks after the cameras: keeps a connection with each device, does things to many at once, and turns
+//! what they see into alerts with a photo.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use garita_baichuan::settings::Switch;
+use garita_baichuan::{Camera, Event, Login, Media, Quality};
+use tokio::sync::{broadcast, mpsc, watch};
+use tokio::task::{JoinHandle, JoinSet};
+
+use crate::store::{Config, DeviceConfig, Store};
+use crate::{
+    Action, Alert, CameraId, CameraInfo, DeviceInfo, HomeInfo, News, Problem, Request, Response, Target, discover,
+};
+
+/// The siren stops by itself after this, in case whoever sounded it cannot.
+const SIREN: Duration = Duration::from_secs(180);
+/// The same thing again within this time is the same alert.
+const SAME: Duration = Duration::from_secs(30);
+const REMEMBERED: usize = 100;
+/// How long to wait for a camera that is just connecting.
+const PATIENCE: Duration = Duration::from_secs(6);
+
+struct Device {
+    login: Login,
+    state: watch::Receiver<State>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[derive(Clone)]
+struct State {
+    /// Nothing while it is the first time.
+    now: Option<Result<Camera, Problem>>,
+    names: Vec<String>,
+}
+
+#[derive(Default)]
+struct Alerts {
+    /// The newest is the last.
+    last: VecDeque<(Alert, Vec<u8>)>,
+    /// When each camera last saw each thing.
+    seen: HashMap<(CameraId, String), u64>,
+}
+
+struct Inner {
+    store: Store,
+    config: Mutex<Config>,
+    devices: Mutex<BTreeMap<String, Device>>,
+    alerts: Mutex<Alerts>,
+    next_alert: AtomicU64,
+    sirens: Mutex<HashMap<CameraId, JoinHandle<()>>>,
+    news: broadcast::Sender<News>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        lock(&self.sirens).values().for_each(JoinHandle::abort);
+    }
+}
+
+/// The cameras of a home, looked after from this program. Copies of it are the same one.
+#[derive(Clone)]
+pub struct Fleet(Arc<Inner>);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+impl Fleet {
+    /// Starts looking after the cameras of the settings. Needs a tokio runtime.
+    pub fn start(store: Store) -> std::io::Result<Self> {
+        let config = store.load()?;
+        let fleet = Self(Arc::new(Inner {
+            store,
+            config: Mutex::new(config.clone()),
+            devices: Mutex::default(),
+            alerts: Mutex::default(),
+            // Numbers go on growing after a restart.
+            next_alert: AtomicU64::new(now()),
+            sirens: Mutex::default(),
+            news: broadcast::channel(64).0,
+        }));
+        for device in config.devices {
+            fleet.watch(device);
+        }
+        Ok(fleet)
+    }
+
+    /// What happens from now on.
+    pub fn news(&self) -> broadcast::Receiver<News> {
+        self.0.news.subscribe()
+    }
+
+    /// The settings as they are.
+    pub(crate) fn config(&self) -> Config {
+        lock(&self.0.config).clone()
+    }
+
+    /// Changes the settings and saves them, or leaves them as they were.
+    pub(crate) fn configure(&self, change: impl FnOnce(&mut Config)) -> Result<(), Problem> {
+        let mut config = lock(&self.0.config);
+        let mut new = config.clone();
+        change(&mut new);
+        self.0.store.save(&new).map_err(|e| {
+            tracing::error!("cannot save the settings: {e}");
+            Problem::Storage
+        })?;
+        *config = new;
+        drop(config);
+        let _ = self.0.news.send(News::Changed);
+        Ok(())
+    }
+
+    fn watch(&self, device: DeviceConfig) {
+        let (to, state) = watch::channel(State { now: None, names: device.names });
+        let task = tokio::spawn(look_after(Arc::downgrade(&self.0), device.id.clone(), device.login.clone(), to));
+        lock(&self.0.devices).insert(device.id, Device { login: device.login, state, task });
+    }
+
+    /// Asks for something and waits for it.
+    pub async fn ask(&self, request: Request) -> Response {
+        self.answer(request).await.unwrap_or_else(Response::Problem)
+    }
+
+    async fn answer(&self, request: Request) -> Result<Response, Problem> {
+        Ok(match request {
+            Request::Home => Response::Home(self.home()),
+            Request::Switches(to) => Response::Switches(self.switches(&to).await?),
+            Request::Do { action, on, to } => Response::Done(self.act(action, on, &to).await?),
+            Request::Photo(id, quality) => {
+                Response::Photo(self.camera(&id).await?.snapshot(id.channel, quality).await?)
+            }
+            Request::Encodings(id) => Response::Encodings(self.camera(&id).await?.encodings(id.channel).await?),
+            Request::Alerts => {
+                Response::Alerts(lock(&self.0.alerts).last.iter().rev().map(|(a, _)| a.clone()).collect())
+            }
+            Request::AlertPhoto(id) => {
+                let alerts = lock(&self.0.alerts);
+                let found = alerts.last.iter().find(|(a, photo)| a.id == id && !photo.is_empty());
+                Response::Photo(found.ok_or(Problem::Unknown)?.1.clone())
+            }
+            Request::AddDevice(login) => {
+                self.add(login).await?;
+                Response::Ok
+            }
+            Request::RemoveDevice(id) => {
+                self.configure(|c| {
+                    c.devices.retain(|d| d.id != id);
+                    let lists = c.groups.values_mut().chain(c.left_out.values_mut());
+                    lists.for_each(|l| l.retain(|camera| camera.device != id));
+                    c.groups.retain(|_, l| !l.is_empty());
+                })?;
+                lock(&self.0.devices).remove(&id);
+                Response::Ok
+            }
+            Request::SetGroup(name, cameras) => {
+                self.configure(|c| {
+                    c.groups.remove(&name);
+                    if !cameras.is_empty() {
+                        c.groups.insert(name, cameras);
+                    }
+                })?;
+                Response::Ok
+            }
+            Request::SetLeftOut(action, cameras) => {
+                self.configure(|c| drop(c.left_out.insert(action, cameras)))?;
+                Response::Ok
+            }
+            Request::Discover => Response::Found(discover().await),
+            Request::Ping => Response::Ok,
+            // The hub answers these.
+            Request::Pair { .. } | Request::Phones | Request::Unpair(_) => return Err(Problem::Unsupported),
+        })
+    }
+
+    async fn add(&self, login: Login) -> Result<(), Problem> {
+        let camera = Camera::connect(&login).await?;
+        let names = names(&camera).await;
+        drop(camera);
+        // The same one again is a new password.
+        let old =
+            self.config().devices.into_iter().find(|d| (&d.login.host, d.login.port) == (&login.host, login.port));
+        let id = old.map_or_else(random_id, |d| d.id);
+        let device = DeviceConfig { id: id.clone(), login, names };
+        self.configure(|c| match c.devices.iter_mut().find(|d| d.id == id) {
+            Some(d) => *d = device.clone(),
+            None => c.devices.push(device.clone()),
+        })?;
+        self.watch(device);
+        Ok(())
+    }
+
+    fn home(&self) -> HomeInfo {
+        let config = self.config();
+        let devices = lock(&self.0.devices);
+        let mut home = HomeInfo { groups: config.groups, left_out: config.left_out, ..HomeInfo::default() };
+        // In the order in which they were added.
+        for id in config.devices.iter().map(|d| &d.id) {
+            let Some(device) = devices.get(id) else { continue };
+            let state = device.state.borrow().clone();
+            let camera = state.now.as_ref().and_then(|s| s.as_ref().ok());
+            let info = camera.map(|c| c.device().clone()).unwrap_or_default();
+            home.devices.push(DeviceInfo {
+                id: id.clone(),
+                name: if info.name.is_empty() { device.login.host.clone() } else { info.name },
+                host: device.login.host.clone(),
+                model: info.model,
+                firmware: info.firmware,
+                problem: state.now.as_ref().and_then(|s| s.as_ref().err().copied()),
+            });
+            for (channel, name) in state.names.iter().enumerate() {
+                let id = CameraId { device: id.clone(), channel: channel as u8 };
+                home.cameras.push(CameraInfo { id, name: name.clone(), online: camera.is_some() });
+            }
+        }
+        home
+    }
+
+    /// The cameras that a target means, for an action.
+    fn cameras(&self, to: &Target, action: Option<Action>) -> Result<Vec<CameraId>, Problem> {
+        let home = self.home();
+        let mut cameras: Vec<_> = match to {
+            Target::These(list) => return Ok(list.clone()),
+            Target::All => home.cameras.into_iter().map(|c| c.id).collect(),
+            Target::Group(name) => home.groups.get(name).cloned().ok_or(Problem::Unknown)?,
+        };
+        if let Some(out) = action.and_then(|a| home.left_out.get(&a)) {
+            cameras.retain(|c| !out.contains(c));
+        }
+        Ok(cameras)
+    }
+
+    /// The connection with a camera, waiting a little if it is on its way.
+    async fn camera(&self, id: &CameraId) -> Result<Camera, Problem> {
+        let mut state = lock(&self.0.devices).get(&id.device).ok_or(Problem::Unknown)?.state.clone();
+        let state = tokio::time::timeout(PATIENCE, state.wait_for(|s| s.now.is_some())).await;
+        let state = state.map_err(|_| Problem::Unreachable)?.map_err(|_| Problem::Unknown)?;
+        state.now.clone().unwrap_or(Err(Problem::Unreachable))
+    }
+
+    /// Does the same to many cameras at once, so that a slow one does not hold the others.
+    async fn each<T, F>(
+        &self,
+        cameras: Vec<CameraId>,
+        what: impl Fn(Camera, u8) -> F,
+    ) -> BTreeMap<CameraId, Result<T, Problem>>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, Problem>> + Send + 'static,
+    {
+        let mut results = BTreeMap::new();
+        let mut all = JoinSet::new();
+        for id in cameras {
+            match self.camera(&id).await {
+                Ok(camera) => {
+                    let done = what(camera, id.channel);
+                    all.spawn(async move { (id, done.await) });
+                }
+                Err(e) => drop(results.insert(id, Err(e))),
+            }
+        }
+        results.extend(all.join_all().await);
+        results
+    }
+
+    async fn switches(&self, to: &Target) -> Result<BTreeMap<CameraId, BTreeMap<Action, bool>>, Problem> {
+        let read = |camera: Camera, channel| async move {
+            let mut on = BTreeMap::new();
+            for action in [Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording] {
+                let switch = action.switch().unwrap_or(Switch::Email);
+                if let Ok(is) = camera.is_on(channel, switch).await {
+                    on.insert(action, is);
+                }
+            }
+            Ok(on)
+        };
+        let all = self.each(self.cameras(to, None)?, read).await;
+        Ok(all.into_iter().filter_map(|(id, on)| Some((id, on.ok()?))).collect())
+    }
+
+    async fn act(&self, action: Action, on: bool, to: &Target) -> Result<BTreeMap<CameraId, Option<Problem>>, Problem> {
+        // Silence is for all, also for those that are left out when it sounds.
+        let filter = (on || action != Action::Siren).then_some(action);
+        let done = self
+            .each(self.cameras(to, filter)?, move |camera, channel| async move {
+                match action.switch() {
+                    Some(switch) => camera.turn(channel, switch, on).await?,
+                    None if action == Action::Siren => camera.siren(channel, on).await?,
+                    None => camera.spotlight(channel, on).await?,
+                }
+                Ok(())
+            })
+            .await;
+        if action == Action::Siren {
+            for id in done.iter().filter(|(_, r)| r.is_ok()).map(|(id, _)| id) {
+                self.hush_later(id, on);
+            }
+        }
+        Ok(done.into_iter().map(|(id, r)| (id, r.err())).collect())
+    }
+
+    fn hush_later(&self, id: &CameraId, on: bool) {
+        let mut sirens = lock(&self.0.sirens);
+        if let Some(old) = sirens.remove(id) {
+            old.abort();
+        }
+        if on {
+            let (inner, camera) = (Arc::downgrade(&self.0), id.clone());
+            let later = async move {
+                tokio::time::sleep(SIREN).await;
+                let Some(inner) = inner.upgrade() else { return };
+                if let Ok(c) = Fleet(inner).camera(&camera).await {
+                    let _ = c.siren(camera.channel, false).await;
+                }
+            };
+            sirens.insert(id.clone(), tokio::spawn(later));
+        }
+    }
+
+    /// Live video and audio, until the result is dropped.
+    pub async fn live(&self, id: &CameraId, quality: Quality) -> Result<mpsc::Receiver<Media>, Problem> {
+        let mut live = self.camera(id).await?.live(id.channel, quality).await?;
+        let (to, from) = mpsc::channel(8);
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    piece = live.next() => match piece {
+                        Some(p) => if to.send(p).await.is_err() { return },
+                        None => return,
+                    },
+                    () = to.closed() => return,
+                }
+            }
+        });
+        Ok(from)
+    }
+
+    async fn saw(&self, camera: &Camera, device: &str, event: Event) {
+        let id = CameraId { device: device.into(), channel: event.channel };
+        let at = now();
+        let new = {
+            let mut alerts = lock(&self.0.alerts);
+            let mut new = false;
+            for what in &event.seen {
+                let last = alerts.seen.insert((id.clone(), what.clone()), at);
+                new |= last.is_none_or(|t| at.saturating_sub(t) > SAME.as_millis() as u64);
+            }
+            new
+        };
+        if !new {
+            return;
+        }
+        let name = camera.channel_name(event.channel).await;
+        let number = self.0.next_alert.fetch_add(1, Ordering::Relaxed);
+        let alert = Alert { id: number, camera: id, name, seen: event.seen, at };
+        {
+            let mut alerts = lock(&self.0.alerts);
+            alerts.last.push_back((alert.clone(), Vec::new()));
+            if alerts.last.len() > REMEMBERED {
+                alerts.last.pop_front();
+            }
+        }
+        // First the alert, which cannot wait for the photo.
+        let _ = self.0.news.send(News::Alert(alert));
+        match camera.snapshot(event.channel, Quality::Sub).await {
+            Ok(photo) => {
+                if let Some(a) = lock(&self.0.alerts).last.iter_mut().find(|(a, _)| a.id == number) {
+                    a.1.clone_from(&photo);
+                }
+                let _ = self.0.news.send(News::Photo(number, photo));
+            }
+            Err(e) => tracing::warn!("no photo of an alert: {e}"),
+        }
+    }
+}
+
+fn random_id() -> String {
+    let mut bytes = [0u8; 4];
+    // It only has to be different from the others.
+    if aws_lc_rs::rand::fill(&mut bytes).is_err() {
+        bytes = (now() as u32).to_le_bytes();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn names(camera: &Camera) -> Vec<String> {
+    let mut names = Vec::new();
+    for channel in 0..camera.device().channels {
+        names.push(camera.channel_name(channel).await);
+    }
+    names
+}
+
+/// Keeps the connection with a device, for as long as the fleet has it.
+async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::Sender<State>) {
+    let tell = |now: Result<Camera, Problem>, names: Option<Vec<String>>| {
+        let was = state.borrow().now.as_ref().map(|n| n.as_ref().err().copied());
+        let is = now.as_ref().err().copied();
+        state.send_modify(|s| {
+            s.now = Some(now);
+            if let Some(names) = names {
+                s.names = names;
+            }
+        });
+        if let (true, Some(fleet)) = (was != Some(is), fleet.upgrade()) {
+            let _ = fleet.news.send(News::Changed);
+        }
+    };
+    let mut wait = Duration::from_secs(1);
+    loop {
+        match Camera::connect(&login).await {
+            Ok(camera) => {
+                wait = Duration::from_secs(1);
+                // Before anything else, so that nothing is missed.
+                let events = camera.events().await;
+                let names = names(&camera).await;
+                let changed = state.borrow().names != names;
+                tell(Ok(camera.clone()), Some(names.clone()));
+                if let (true, Some(inner)) = (changed, fleet.upgrade()) {
+                    let save = |c: &mut Config| {
+                        if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
+                            d.names = names;
+                        }
+                    };
+                    let _ = Fleet(inner).configure(save);
+                }
+                if let Ok(mut events) = events {
+                    loop {
+                        let event = tokio::select! {
+                            e = events.recv() => e,
+                            () = camera.closed() => break,
+                        };
+                        let Some(inner) = fleet.upgrade() else { return };
+                        match event {
+                            Ok(e) if !e.seen.is_empty() => {
+                                let (camera, id) = (camera.clone(), id.clone());
+                                tokio::spawn(async move { Fleet(inner).saw(&camera, &id, e).await });
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                            _ => {}
+                        }
+                    }
+                } else {
+                    camera.closed().await;
+                }
+                tell(Err(Problem::Unreachable), None);
+            }
+            Err(e) => {
+                tracing::debug!("{}: {e}", login.host);
+                let problem = Problem::from(e);
+                tell(Err(problem), None);
+                // A wrong password does not get better, and cameras lock out who insists.
+                if matches!(problem, Problem::Login | Problem::AccountDevice) {
+                    wait = Duration::from_secs(600);
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(60));
+    }
+}

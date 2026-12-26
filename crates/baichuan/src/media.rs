@@ -15,7 +15,7 @@ pub enum VideoCodec {
 }
 
 /// A piece of a stream.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Media {
     /// What the camera says the video is like, at the start.
     Info {
