@@ -3,6 +3,7 @@ import XCTest
 /// The app used as a person does, with the cameras of `camgrove demo` (ios/check.sh).
 final class WalkTests: XCTestCase {
     private let app = XCUIApplication()
+    private var problems = 0
 
     private func shot(_ name: String) {
         let folder = ProcessInfo.processInfo.environment["CHECK_DIR"] ?? NSTemporaryDirectory()
@@ -12,9 +13,10 @@ final class WalkTests: XCTestCase {
 
     /// What there was when something was not as it should.
     override func record(_ issue: XCTIssue) {
-        shot("9-problem")
+        problems += 1
+        shot("9-problem-\(problems)")
         let folder = ProcessInfo.processInfo.environment["CHECK_DIR"] ?? NSTemporaryDirectory()
-        try? app.debugDescription.write(toFile: folder + "/9-problem.txt", atomically: true, encoding: .utf8)
+        try? app.debugDescription.write(toFile: folder + "/9-problem-\(problems).txt", atomically: true, encoding: .utf8)
         super.record(issue)
     }
 
@@ -25,7 +27,8 @@ final class WalkTests: XCTestCase {
     }
 
     func testTheCamerasOfADemo() {
-        continueAfterFailure = false
+        // To see all that is wrong at once.
+        continueAfterFailure = true
         app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
         app.buttons["Add a camera"].firstMatch.tap()
@@ -51,13 +54,14 @@ final class WalkTests: XCTestCase {
         card.tap()
         let measured = app.staticTexts["measured"]
         XCTAssert(measured.waitForExistence(timeout: 20))
-        app.buttons["Best quality"].tap()
+        app.switches["Best quality"].tap()
         sleep(4)
         shot("3-live")
         XCTAssert(measured.label.contains("fps"), measured.label)
         app.buttons["Sound"].tap()
         sleep(2)
         app.buttons["Record in the camera"].tap()
+        app.buttons["Closer"].press(forDuration: 1)
         sleep(1)
         shot("4-buttons")
         app.navigationBars.buttons.element(boundBy: 1).tap()

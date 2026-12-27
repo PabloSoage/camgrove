@@ -471,7 +471,7 @@ private fun Movement(camera: String) {
     fun turn(to: String) = Home.scope.launch {
         Home.ask(request("turn", camera, to, 32)).problem?.let { if (to != "stop") context.say(Names.problem(it)) }
     }
-    val arrow = @Composable { icon: ImageVector, to: String ->
+    val arrow = @Composable { icon: ImageVector, to: String, name: Int ->
         Surface(
             Modifier.size(64.dp).pointerInput(to) {
                 awaitEachGesture {
@@ -482,21 +482,21 @@ private fun Movement(camera: String) {
                 }
             },
             shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
-        ) { Box(contentAlignment = Alignment.Center) { Icon(icon, to, Modifier.size(36.dp)) } }
+        ) { Box(contentAlignment = Alignment.Center) { Icon(icon, stringResource(name), Modifier.size(36.dp)) } }
     }
     Section(stringResource(R.string.move)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                arrow(Icons.Rounded.KeyboardArrowUp, "up")
+                arrow(Icons.Rounded.KeyboardArrowUp, "up", R.string.turn_up)
                 Row(horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-                    arrow(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "left")
-                    arrow(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "right")
+                    arrow(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "left", R.string.turn_left)
+                    arrow(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "right", R.string.turn_right)
                 }
-                arrow(Icons.Rounded.KeyboardArrowDown, "down")
+                arrow(Icons.Rounded.KeyboardArrowDown, "down", R.string.turn_down)
             }
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                arrow(Icons.Rounded.Add, "zoom_in")
-                arrow(Icons.Rounded.Remove, "zoom_out")
+                arrow(Icons.Rounded.Add, "zoom_in", R.string.turn_zoom_in)
+                arrow(Icons.Rounded.Remove, "zoom_out", R.string.turn_zoom_out)
             }
         }
         zoom?.let { (now, from, to) ->

@@ -85,6 +85,12 @@
     <string name="record_here">Grabar aquí</string>
     <string name="light">Luz</string>
     <string name="move">Mover</string>
+    <string name="turn_left">Izquierda</string>
+    <string name="turn_right">Derecha</string>
+    <string name="turn_up">Arriba</string>
+    <string name="turn_down">Abajo</string>
+    <string name="turn_zoom_in">Acercar</string>
+    <string name="turn_zoom_out">Alejar</string>
     <string name="listen_only">Solo escuchar</string>
     <string name="save_place">Recordar esta posición</string>
     <string name="saving">Guardando…</string>

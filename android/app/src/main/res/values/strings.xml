@@ -86,6 +86,12 @@
     <string name="record_here">Record here</string>
     <string name="light">Light</string>
     <string name="move">Move</string>
+    <string name="turn_left">Left</string>
+    <string name="turn_right">Right</string>
+    <string name="turn_up">Up</string>
+    <string name="turn_down">Down</string>
+    <string name="turn_zoom_in">Closer</string>
+    <string name="turn_zoom_out">Farther</string>
     <string name="listen_only">Only listen</string>
     <string name="save_place">Remember this place</string>
     <!-- Of the desktop program, which takes its texts from here. -->

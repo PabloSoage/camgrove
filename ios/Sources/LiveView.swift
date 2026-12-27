@@ -45,14 +45,14 @@ struct LiveView: View {
                     if lenses { Toggle(t("other_lens"), isOn: $second) }
                 }
                 .toggleStyle(.button)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 12) { buttons }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 12) { buttons }.padding(.horizontal)
                 movement
                 NavigationLink(t("recordings")) { RecordingsView(camera: camera) }.buttonStyle(.bordered)
             }
             .padding(.bottom)
         }
         .navigationTitle(camera.name).navigationBarTitleDisplayMode(.inline)
-        .toolbar { NavigationLink { CameraSettings(camera: camera) } label: { Image(systemName: "gearshape") } }
+        .toolbar { NavigationLink { CameraSettings(camera: camera) } label: { Image(systemName: "gearshape").accessibilityLabel(t("settings")) } }
         .onAppear(perform: open)
         .onDisappear {
             finish()
@@ -117,7 +117,7 @@ struct LiveView: View {
                 ForEach(
                     [("arrow.left", "left"), ("arrow.up", "up"), ("arrow.down", "down"), ("arrow.right", "right"),
                      ("plus.magnifyingglass", "zoom_in"), ("minus.magnifyingglass", "zoom_out")], id: \.1
-                ) { icon, turn in Hold(icon: icon) { on in Task { await Core.ask("turn", camera.id, on ? turn : "stop", 32) } } }
+                ) { icon, turn in Hold(icon: icon, name: t("turn_\(turn)")) { on in Task { await Core.ask("turn", camera.id, on ? turn : "stop", 32) } } }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
@@ -214,7 +214,7 @@ struct Big: View {
 
 /// Moves the camera while it is pressed.
 struct Hold: View {
-    let icon: String
+    let icon, name: String
     let act: (Bool) -> Void
     @State private var held = false
 
@@ -226,6 +226,12 @@ struct Hold: View {
                     .onChanged { _ in if !held { held = true; act(true) } }
                     .onEnded { _ in held = false; act(false) }
             )
+            .accessibilityLabel(name).accessibilityAddTraits(.isButton)
+            // Without a finger on it, it moves a little.
+            .accessibilityAction {
+                act(true)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { act(false) }
+            }
     }
 }
 
