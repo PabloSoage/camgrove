@@ -25,7 +25,7 @@
     <string name="live">En directo</string>
     <string name="recordings">Grabaciones</string>
     <string name="welcome">Añade tus cámaras para verlas aquí</string>
-    <string name="add_camera">Añadir una cámara</string>
+    <string name="add_camera">Añadir un NVR o una cámara</string>
     <string name="use_a_hub">Usar una central</string>
     <string name="offline">Sin conexión</string>
     <string name="siren">Sirena</string>
@@ -135,10 +135,13 @@
     <string name="allow_calls">Llenar la pantalla cuando llame una cámara</string>
     <string name="found_here">En esta red</string>
     <string name="searching">Buscando…</string>
-    <string name="none_found">No se ha encontrado ninguna. Puedes escribir su dirección.</string>
+    <string name="none_found">No se ha encontrado ninguno. Si está en otro sitio, escribe su UID.</string>
     <string name="search_again">Buscar otra vez</string>
     <string name="already_added">Ya añadida</string>
     <string name="address">Dirección o UID</string>
+    <string name="uid_where">El UID está en su pegatina y, en la app de Reolink, en la información del dispositivo. Sirve desde cualquier sitio.</string>
+    <string name="password_whose">La del NVR o la cámara, no la de la cuenta de Reolink.</string>
+    <string name="enter">Entrar</string>
     <string name="user">Usuario</string>
     <string name="password">Contraseña</string>
     <string name="password_detail">La de la cámara, no la de la cuenta de Reolink. Se guarda cifrada en este teléfono.</string>

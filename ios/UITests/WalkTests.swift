@@ -31,7 +31,7 @@ final class WalkTests: XCTestCase {
         continueAfterFailure = true
         app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
-        app.buttons["Add a camera"].firstMatch.tap()
+        app.buttons["Add an NVR or a camera"].firstMatch.tap()
         type("127.0.0.1:9310", in: app.textFields["address"])
         type("secret", in: app.secureTextFields["password"])
         shot("1-add")

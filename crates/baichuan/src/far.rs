@@ -37,6 +37,14 @@ pub fn is_uid(host: &str) -> bool {
         && host.bytes().any(|b| b.is_ascii_digit())
 }
 
+/// What somebody wrote, without what was left over. The numbers are often copied with spaces or in small letters.
+pub fn tidy_host(written: &str) -> String {
+    let bare: String = written.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    let number = bare.to_ascii_uppercase();
+    // All start like this: a name of 16 letters is still a name.
+    if number.starts_with("9527") && is_uid(&number) { number } else { written.trim().to_owned() }
+}
+
 fn address(of: &Element, name: &str) -> Option<SocketAddr> {
     let e = of.find(name)?;
     let (ip, port) = (e.number::<Ipv4Addr>("ip")?, e.number::<u16>("port")?);
@@ -217,6 +225,37 @@ mod tests {
         for other in ["192.168.1.20", "95270000abcdefgh", "ABCDEFGHABCDEFGH", "95270000ABCDEFG", "95270000ABCDEF.H"] {
             assert!(!is_uid(other), "{other}");
         }
+    }
+
+    #[test]
+    fn a_number_is_understood_as_it_is_written() {
+        for written in ["95270000ABCDEFGH", " 95270000abcdefgh\n", "9527 0000 ABCD EFGH", "9527-0000-abcd-efgh"] {
+            assert_eq!(tidy_host(written), "95270000ABCDEFGH");
+        }
+        for name in ["192.168.1.20", "my-recorder-0001", "recorder00000001"] {
+            assert_eq!(tidy_host(&format!(" {name} ")), name);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "it needs internet"]
+    async fn the_servers_of_the_maker_understand_the_question() {
+        let servers = servers().await;
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
+        // Of no camera.
+        let query = message("C2M_Q", "<uid>95270000ABCDEFGH</uid>\n<family>4</family>\n<p>WIN</p>\n");
+        for s in &servers {
+            socket.send_to(&query, s).await.unwrap();
+        }
+        let (mut buf, mut answered) = ([0; 2048], 0);
+        while let Ok(got) = tokio::time::timeout(Duration::from_secs(3), socket.recv_from(&mut buf)).await {
+            let (len, from) = got.unwrap();
+            let said = read_hello(&buf[..len]);
+            println!("{from}: {said:?}");
+            answered += usize::from(said.is_some_and(|s| s.find("M2C_Q_R").is_some()));
+        }
+        println!("{answered} of {}", servers.len());
+        assert!(answered > 0);
     }
 
     #[test]

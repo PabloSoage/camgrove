@@ -26,7 +26,7 @@
     <string name="live">Live</string>
     <string name="recordings">Recordings</string>
     <string name="welcome">Add your cameras to see them here</string>
-    <string name="add_camera">Add a camera</string>
+    <string name="add_camera">Add an NVR or a camera</string>
     <string name="use_a_hub">Use a hub</string>
     <string name="offline">Not connected</string>
     <string name="siren">Siren</string>
@@ -137,10 +137,13 @@
     <string name="allow_calls">Fill the screen when a camera calls</string>
     <string name="found_here">In this network</string>
     <string name="searching">Searching…</string>
-    <string name="none_found">None found. You can write its address.</string>
+    <string name="none_found">None found. If it is somewhere else, write its UID.</string>
     <string name="search_again">Search again</string>
     <string name="already_added">Already added</string>
     <string name="address">Address or UID</string>
+    <string name="uid_where">The UID is on its sticker, and in the information of the device in the Reolink app. It works from anywhere.</string>
+    <string name="password_whose">The one of the NVR or the camera, not that of the Reolink account.</string>
+    <string name="enter">Enter</string>
     <string name="user">User</string>
     <string name="password">Password</string>
     <string name="password_detail">The one of the camera, not that of the Reolink account. It is kept encrypted in this phone.</string>

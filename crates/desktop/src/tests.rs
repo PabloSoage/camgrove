@@ -104,6 +104,17 @@ impl Trial {
         self.window.step();
     }
 
+    /// Writes in the place that is that one of its kind.
+    fn write(&mut self, kind: Role, which: usize, text: &str) {
+        let place = |w: &Harness<'static, App>, what: &dyn Fn(egui_kittest::Node<'_>)| {
+            what(w.query_all_by_role(kind).nth(which).unwrap());
+        };
+        place(&self.window, &|n| n.focus());
+        self.window.step();
+        place(&self.window, &|n| n.type_text(text));
+        self.window.step();
+    }
+
     /// Waits for the camera to be told something.
     #[track_caller]
     fn told(&mut self, what: &str) {
@@ -147,7 +158,29 @@ fn the_siren_the_voice_and_the_rounds() {
     trial.told("Patrol</command>");
 
     trial.press(t("settings"));
-    trial.until(|w| w.query_by_label(t("users")).is_some() || w.query_by_label(t("add_camera")).is_some());
+    trial.until(|w| w.query_by_label(t("users")).is_some() || w.query_by_label(t("check_updates")).is_some());
+}
+
+#[test]
+fn a_recorder_is_entered_by_hand() {
+    let mut trial = Trial::new("enter");
+    let recorder = Model { channels: 4, ..Model::default() };
+    let recorder = trial.runtime.block_on(Mock::start("127.0.0.1:0", recorder)).unwrap();
+    // It is what is seen first, without looking for it.
+    trial.until(|w| w.query_by_label(t("enter")).is_some());
+    trial.write(Role::TextInput, 0, &format!("127.0.0.1:{}", recorder.port));
+    trial.write(Role::PasswordInput, 0, "wrong");
+    trial.press(t("enter"));
+    let wrong = word("problem", "login");
+    trial.until(|w| w.query_by_label(&wrong).is_some());
+    for _ in 0.."wrong".len() {
+        trial.window.key_press(eframe::egui::Key::Backspace);
+    }
+    trial.write(Role::PasswordInput, 0, "secret");
+    trial.press(t("enter"));
+    // Its four cameras are at the left.
+    trial.until(|w| w.query_all_by_role(Role::PasswordInput).next().is_none());
+    trial.until(|w| w.query_all_by_label_contains("Mock").count() >= 4);
 }
 
 #[test]

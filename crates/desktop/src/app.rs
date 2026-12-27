@@ -37,6 +37,8 @@ enum Page {
     Recordings(CameraId),
     Alerts,
     Settings,
+    /// Where a device is entered for the first time.
+    Enter,
     Camera(CameraId),
 }
 
@@ -100,8 +102,13 @@ pub struct App {
     message: Option<(String, Instant)>,
     sirens: Option<Instant>,
     asking: Option<Vec<(CameraId, String, bool)>>,
+    /// The devices of this network, once they were looked for.
     found: Option<Vec<String>>,
+    searching: bool,
     login: Login,
+    entering: bool,
+    /// Why the last device was not entered. It stays until it is tried again.
+    refused: Option<Problem>,
     link: String,
     naming: String,
     chosen: Vec<CameraId>,
@@ -241,7 +248,10 @@ impl App {
             sirens: None,
             asking: None,
             found: None,
+            searching: false,
             login: Login { host: String::new(), port: 9000, user: "admin".into(), password: String::new() },
+            entering: false,
+            refused: None,
             link: String::new(),
             naming: String::new(),
             chosen: Vec::new(),
@@ -605,6 +615,7 @@ impl App {
             item(ui, here, name, Page::Live(c.id.clone()));
         }
         ui.separator();
+        item(ui, self.page == Page::Enter, RichText::new(format!("+ {}", t("add"))), Page::Enter);
         item(ui, self.page == Page::Alerts, RichText::new(t("alerts")), Page::Alerts);
         item(ui, self.page == Page::Settings, RichText::new(t("settings")), Page::Settings);
         if let Some(to) = go {
@@ -740,13 +751,7 @@ impl App {
         self.see(&cameras.iter().map(source).collect::<Vec<_>>());
         if cameras.is_empty() {
             if self.known && self.info.cameras.is_empty() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(80.0);
-                    ui.heading(t("welcome"));
-                    if ui.button(t("add_camera")).clicked() {
-                        self.go(Page::Settings);
-                    }
-                });
+                self.enter(ui);
             }
             return;
         }
@@ -1119,57 +1124,108 @@ impl App {
         }
     }
 
+    fn search(&mut self) {
+        self.searching = true;
+        self.ask(Request::Discover, |app, r| {
+            app.searching = false;
+            let known: Vec<_> = app.info.devices.iter().map(|d| d.host.as_str()).collect();
+            let found = if let Response::Found(f) = r { f } else { Vec::new() };
+            app.found = Some(found.into_iter().filter(|f| !known.contains(&f.as_str())).collect());
+        });
+    }
+
+    /// A recorder or a camera: which one, and who enters.
+    fn enter(&mut self, ui: &mut Ui) {
+        self.see(&[]);
+        if self.found.is_none() && !self.searching {
+            self.search();
+        }
+        let wide = 380.0;
+        let side = ((ui.available_width() - wide) / 2.0).max(0.0);
+        let mut enter = false;
+        let mut again = false;
+        let form = |ui: &mut Ui| {
+            ui.set_width(wide);
+            ui.add_space(24.0);
+            ui.heading(t("add_camera"));
+            ui.add_space(12.0);
+            let field = |ui: &mut Ui, name: &str, text: &mut String, secret: bool| {
+                let label = ui.label(t(name));
+                let edit = egui::TextEdit::singleline(text).password(secret).desired_width(f32::INFINITY);
+                let edit = ui.add(edit.margin(Vec2::new(8.0, 8.0))).labelled_by(label.id);
+                ui.add_space(6.0);
+                edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            };
+            enter |= field(ui, "address", &mut self.login.host, false);
+            ui.weak(t("uid_where"));
+            ui.add_space(6.0);
+            enter |= field(ui, "user", &mut self.login.user, false);
+            enter |= field(ui, "password", &mut self.login.password, true);
+            ui.weak(t("password_whose"));
+            ui.add_space(12.0);
+            let ready = !self.login.host.trim().is_empty() && !self.entering;
+            let text = RichText::new(t(if self.entering { "connecting" } else { "enter" })).size(16.0).strong();
+            let button = egui::Button::new(text).min_size(Vec2::new(wide, 40.0));
+            enter = (ui.add_enabled(ready, button).clicked() || enter) && ready;
+            // What comes and goes is after the rest, not to move it.
+            if let Some(p) = self.refused {
+                ui.colored_label(ui.visuals().error_fg_color, problem_text(p));
+            }
+            ui.add_space(20.0);
+            ui.strong(t("found_here"));
+            again = ui.add_enabled(!self.searching, egui::Button::new(t("search_again"))).clicked();
+            if self.searching {
+                ui.label(t("searching"));
+            }
+            for f in self.found.iter().flatten() {
+                let on = self.login.host == *f;
+                if ui.add_sized([wide, 34.0], egui::Button::selectable(on, f)).clicked() {
+                    self.login.host.clone_from(f);
+                }
+            }
+            if !self.searching && self.found.as_ref().is_some_and(Vec::is_empty) {
+                ui.label(t("none_found"));
+            }
+        };
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(side);
+                ui.vertical(form);
+            });
+        });
+        if again {
+            self.search();
+        }
+        if enter {
+            self.enter_now();
+        }
+    }
+
+    fn enter_now(&mut self) {
+        let mut login = self.login.clone();
+        if let Some((host, port)) = self.login.host.rsplit_once(':')
+            && let Ok(port) = port.trim().parse()
+        {
+            (login.host, login.port) = (host.to_owned(), port);
+        }
+        (self.entering, self.refused) = (true, None);
+        self.ask(Request::AddDevice(login), |app, r| {
+            app.entering = false;
+            if let Response::Problem(p) = r {
+                app.refused = Some(p);
+                return;
+            }
+            app.login.host.clear();
+            app.login.password.clear();
+            app.found = None;
+            app.go(Page::All);
+            app.refresh();
+        });
+    }
+
     fn settings(&mut self, ui: &mut Ui) {
         self.see(&[]);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.heading(t("add_camera"));
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(t("found_here")).clicked() {
-                    self.found = Some(Vec::new());
-                    self.ask(Request::Discover, |app, r| {
-                        if let Response::Found(f) = r {
-                            if f.is_empty() {
-                                app.tell(t("none_found").to_owned());
-                            }
-                            app.found = Some(f);
-                        }
-                    });
-                }
-                for f in self.found.iter().flatten() {
-                    if ui.button(f).clicked() {
-                        self.login.host.clone_from(f);
-                    }
-                }
-            });
-            egui::Grid::new("add").num_columns(2).show(ui, |ui| {
-                ui.label(t("address"));
-                ui.text_edit_singleline(&mut self.login.host);
-                ui.end_row();
-                ui.label(t("user"));
-                ui.text_edit_singleline(&mut self.login.user);
-                ui.end_row();
-                ui.label(t("password"));
-                ui.add(egui::TextEdit::singleline(&mut self.login.password).password(true));
-                ui.end_row();
-                ui.label("");
-                if ui.add_enabled(!self.login.host.is_empty(), egui::Button::new(t("add"))).clicked() {
-                    let mut login = self.login.clone();
-                    if let Some((host, port)) = login.host.clone().rsplit_once(':')
-                        && let Ok(port) = port.parse()
-                    {
-                        (login.host, login.port) = (host.to_owned(), port);
-                    }
-                    self.tell(t("connecting").to_owned());
-                    self.ask(Request::AddDevice(login), |app, r| {
-                        app.tell(t("done").to_owned());
-                        app.heard(&r);
-                        app.login.password.clear();
-                        app.refresh();
-                    });
-                }
-                ui.end_row();
-            });
-            ui.separator();
             self.groups(ui);
             ui.separator();
             let hub = matches!(self.home, Home::Hub(_));
@@ -1447,6 +1503,7 @@ impl eframe::App for App {
             Page::Recordings(id) => self.recordings(ui, &id),
             Page::Alerts => self.alerts(ui),
             Page::Settings => self.settings(ui),
+            Page::Enter => self.enter(ui),
             Page::Camera(id) => self.camera(ui, &id),
         });
         self.which_sirens(ui);

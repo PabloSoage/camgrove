@@ -25,7 +25,7 @@ pub mod xml;
 pub use adpcm::decode_adpcm;
 pub use client::{Camera, Device, Event, Live, Login, Quality};
 pub use documents::{Chime, Field};
-pub use far::is_uid;
+pub use far::{is_uid, tidy_host};
 pub use media::{Media, VideoCodec};
 pub use more::{Patrol, User, UserChange};
 pub use ptz::{Preset, Turn};

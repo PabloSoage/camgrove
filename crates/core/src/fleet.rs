@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use camgrove_baichuan::settings::Switch;
-use camgrove_baichuan::{Camera, Event, Login, Media, Moment, Quality, is_uid};
+use camgrove_baichuan::{Camera, Event, Login, Media, Moment, Quality, is_uid, tidy_host};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -372,7 +372,8 @@ impl Fleet {
         })
     }
 
-    async fn add(&self, login: Login) -> Result<(), Problem> {
+    async fn add(&self, mut login: Login) -> Result<(), Problem> {
+        login.host = tidy_host(&login.host);
         let camera = Camera::connect(&login).await?;
         let names = names(&camera).await;
         drop(camera);
