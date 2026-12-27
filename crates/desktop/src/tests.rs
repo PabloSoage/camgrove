@@ -77,8 +77,11 @@ impl Trial {
     #[track_caller]
     fn until(&mut self, mut good: impl FnMut(&Harness<'static, App>) -> bool) {
         let start = Instant::now();
+        // What the window says of a problem goes away before the test gives up.
+        let mut seen = std::collections::BTreeSet::new();
         while !good(&self.window) {
-            assert!(start.elapsed() < Duration::from_secs(15), "it did not happen. There is: {:?}", self.texts());
+            seen.extend(self.texts());
+            assert!(start.elapsed() < Duration::from_secs(15), "it did not happen. There was: {seen:?}");
             std::thread::sleep(Duration::from_millis(20));
             self.window.step();
         }

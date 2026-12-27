@@ -709,7 +709,8 @@ impl App {
             Canvas::show(&view.canvas, ui, inside);
         } else if state.problem.is_none() {
             let place = egui::Rect::from_center_size(rect.center(), Vec2::splat(32.0));
-            ui.put(place, egui::Spinner::new().size(32.0));
+            // Only painted: as a widget, the buttons after it would be others when it goes, and lose a click.
+            egui::Spinner::new().paint_at(ui, place);
         }
         let label = |at: egui::Pos2, align: egui::Align2, text: String| {
             let font = egui::FontId::proportional(14.0);
