@@ -152,9 +152,17 @@ fn an_alert_is_seen() {
     let mut trial = Trial::with_camera("alert");
     trial.press(t("alerts"));
     trial.until(|w| w.query_by_label(t("no_alerts")).is_some());
-    trial.mock.see(0, "MD", "people");
     let people = word("seen", "people");
-    trial.until(|w| w.query_all_by_label_contains(&people).next().is_some());
+    // It is said again, as a camera does while somebody is there: the first time the app may not be listening yet.
+    let start = Instant::now();
+    while trial.window.query_all_by_label_contains(&people).next().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(15), "there is no alert: {:?}", trial.texts());
+        trial.mock.see(0, "MD", "people");
+        for _ in 0..25 {
+            std::thread::sleep(Duration::from_millis(20));
+            trial.window.step();
+        }
+    }
 }
 
 #[test]
