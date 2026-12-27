@@ -263,6 +263,11 @@ impl State {
                  <password>secret</password><address1>me@example.com</address1><ssl>1</ssl><interval>30</interval>",
             ),
             cmd::PUSH => on_off("PushTask"),
+            // Those of the whole recorder.
+            308 | 310 | 314 | 316 if self.model.channels > 1 => {
+                let name = ["RecordEnable", "EmailEnable", "", "PushEnable", "BuzzerEnable"][(get - 308) as usize / 2];
+                xml::body(name, "<enable>31</enable><mainSwitch>1</mainSwitch>")
+            }
             cmd::SIREN_ON_ALARM => on_off("AudioTask"),
             cmd::RECORDING => on_off("Record"),
             cmd::PRIVACY => xml::body("sleepState", "<sleep>0</sleep>"),
@@ -656,7 +661,9 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                         cmd::SET_PUSH => Some(cmd::PUSH),
                         cmd::SET_SIREN_ON_ALARM => Some(cmd::SIREN_ON_ALARM),
                         cmd::SET_RECORDING => Some(cmd::RECORDING),
-                        25 | 45 | 47 | 209 | 265 | 343 => Some(cmd ^ if cmd == 25 { 3 } else { 1 }),
+                        25 | 45 | 47 | 209 | 265 | 309 | 311 | 315 | 317 | 343 => {
+                            Some(cmd ^ if cmd == 25 { 3 } else { 1 })
+                        }
                         cmd::SET_ENCODING => Some(cmd::ENCODING),
                         cmd::SET_TIME => Some(cmd::TIME),
                         cmd::SIREN | cmd::SPOTLIGHT | cmd::PTZ | cmd::PTZ_PRESET | cmd::SET_ZOOM => None,

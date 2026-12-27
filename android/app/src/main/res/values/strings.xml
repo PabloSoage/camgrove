@@ -386,4 +386,14 @@
     <string name="user_looks">Can only look</string>
     <string name="check_updates" tools:ignore="UnusedResources">Look for a new version</string>
     <string name="open_folder" tools:ignore="UnusedResources">Open the folder</string>
+    <string name="general_off">Off in the recorder</string>
+    <string name="general_of">Everything in %1$s</string>
+    <string name="general_detail">The main switch of the recorder. What each camera has stays as it was.</string>
+    <string name="general_off_detail">It is off in the recorder: until you turn it on here, no camera does it.</string>
+    <string name="by_camera">camera by camera</string>
+    <string name="replies">Answers</string>
+    <string name="quality">Quality</string>
+    <string name="section_alarms">Alerts and recording</string>
+    <string name="months">January February March April May June July August September October November December</string>
+    <string name="choose_recording">Choose a day and what to see</string>
 </resources>

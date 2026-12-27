@@ -5,6 +5,7 @@ use eframe::egui::{self, Ui};
 
 use crate::app::{SWITCHES, action_text, seen_text};
 use crate::text::t;
+use crate::theme::{self, card, hint, icon, row, switch};
 
 const SEEN: [&str; 8] = ["visitor", "face", "people", "package", "cry", "vehicle", "dog_cat", "motion"];
 const NIGHT: (u16, u16) = (23 * 60, 7 * 60);
@@ -26,15 +27,14 @@ impl Rules {
     /// Gives what has to be asked for.
     pub fn show(&mut self, ui: &mut Ui, info: &HomeInfo, hub: bool) -> Vec<Request> {
         let mut requests = Vec::new();
-        self.modes(ui, info, &mut requests);
-        ui.separator();
-        self.guards(ui, info, hub, &mut requests);
+        card(ui, |ui| self.modes(ui, info, &mut requests));
+        card(ui, |ui| self.guards(ui, info, hub, &mut requests));
         requests
     }
 
     fn modes(&mut self, ui: &mut Ui, info: &HomeInfo, requests: &mut Vec<Request>) {
         ui.heading(t("modes"));
-        ui.weak(t("modes_detail"));
+        hint(ui, t("modes_detail"));
         let edit = |name: &str, steps: &[Step]| Mode {
             name: name.to_owned(),
             to: steps.first().map_or(Target::All, |s| s.to.clone()),
@@ -45,13 +45,16 @@ impl Rules {
                 .collect(),
         };
         for (name, steps) in &info.modes {
-            ui.horizontal(|ui| {
-                ui.label(name);
-                if ui.button(t("change")).clicked() {
-                    self.mode = Some(edit(name, steps));
-                }
-                if ui.button(t("remove")).clicked() {
+            let what: Vec<_> = steps
+                .iter()
+                .map(|s| format!("{}: {}", action_text(s.action), t(if s.on { "turn_on" } else { "turn_off" })))
+                .collect();
+            row(ui, name, &what.join(" · "), |ui| {
+                if theme::small(ui, icon::TRASH, t("remove")).clicked() {
                     requests.push(Request::SetMode(name.clone(), Vec::new()));
+                }
+                if theme::small(ui, icon::PENCIL_SIMPLE, t("change")).clicked() {
+                    self.mode = Some(edit(name, steps));
                 }
             });
         }
@@ -62,15 +65,16 @@ impl Rules {
             return;
         };
         let mut close = false;
-        ui.group(|ui| {
+        ui.separator();
+        ui.scope(|ui| {
             name_field(ui, &mut mode.name);
             target(ui, "mode", &mut mode.to, info);
             for (action, on) in &mut mode.steps {
-                ui.horizontal(|ui| {
-                    for (value, text) in [(None, "as_it_is"), (Some(true), "turn_on"), (Some(false), "turn_off")] {
-                        ui.selectable_value(on, value, t(text));
+                row(ui, action_text(*action), "", |ui| {
+                    let all = [(None, "as_it_is"), (Some(true), "turn_on"), (Some(false), "turn_off")];
+                    if let Some(new) = theme::tabs(ui, on, &all.map(|(v, text)| (v, t(text).to_owned()))) {
+                        *on = new;
                     }
-                    ui.label(action_text(*action));
                 });
             }
             let steps = || {
@@ -87,21 +91,21 @@ impl Rules {
 
     fn guards(&mut self, ui: &mut Ui, info: &HomeInfo, hub: bool, requests: &mut Vec<Request>) {
         ui.heading(t("guards"));
-        ui.weak(t("guards_detail"));
+        hint(ui, t("guards_detail"));
         for guard in &info.guards {
-            ui.horizontal(|ui| {
-                let mut on = guard.on;
-                if ui.checkbox(&mut on, &guard.name).changed() {
+            let mut on = guard.on;
+            let hours = guard.hours.map_or_else(String::new, |(a, b)| format!(" · {} – {}", clock(a), clock(b)));
+            let does: Vec<_> = guard.actions.iter().map(|a| action_text(*a)).collect();
+            let what = format!("{}{hours} → {}", seen_text(&guard.seen), does.join(", "));
+            row(ui, &guard.name, &what, |ui| {
+                if theme::toggle(ui, &mut on, &guard.name).changed() {
                     requests.push(Request::SetGuard(Guard { on, ..guard.clone() }));
                 }
-                let hours = guard.hours.map_or_else(String::new, |(a, b)| format!(" · {} – {}", clock(a), clock(b)));
-                let does: Vec<_> = guard.actions.iter().map(|a| action_text(*a)).collect();
-                ui.weak(format!("{}{hours} → {}", seen_text(&guard.seen), does.join(", ")));
-                if ui.button(t("change")).clicked() {
-                    self.guard = Some(guard.clone());
-                }
-                if ui.button(t("remove")).clicked() {
+                if theme::small(ui, icon::TRASH, t("remove")).clicked() {
                     requests.push(Request::RemoveGuard(guard.name.clone()));
+                }
+                if theme::small(ui, icon::PENCIL_SIMPLE, t("change")).clicked() {
+                    self.guard = Some(guard.clone());
                 }
             });
         }
@@ -120,21 +124,22 @@ impl Rules {
             return;
         };
         let mut close = false;
-        ui.group(|ui| {
+        ui.separator();
+        ui.scope(|ui| {
             name_field(ui, &mut guard.name);
-            ui.strong(t("guard_when"));
+            ui.label(theme::strong(t("guard_when")));
             ui.horizontal_wrapped(|ui| {
                 for s in SEEN {
                     toggle(ui, &mut guard.seen, s.to_owned(), &seen_text(&[s.to_owned()]));
                 }
             });
             target(ui, "seen", &mut guard.cameras, info);
-            ui.strong(t("guard_hours"));
+            ui.label(theme::strong(t("guard_hours")));
+            let mut always = guard.hours.is_none();
+            if switch(ui, &mut always, t("always"), "") {
+                guard.hours = (!always).then_some(NIGHT);
+            }
             ui.horizontal(|ui| {
-                let mut always = guard.hours.is_none();
-                if ui.checkbox(&mut always, t("always")).changed() {
-                    guard.hours = (!always).then_some(NIGHT);
-                }
                 if let Some((from, until)) = &mut guard.hours {
                     for (text, minute) in [("from", from), ("until", until)] {
                         ui.label(t(text));
@@ -143,14 +148,14 @@ impl Rules {
                     }
                 }
             });
-            ui.strong(t("guard_then"));
+            ui.label(theme::strong(t("guard_then")));
             ui.horizontal_wrapped(|ui| {
                 for a in [Action::Siren, Action::Spotlight, Action::Recording] {
                     toggle(ui, &mut guard.actions, a, action_text(a));
                 }
             });
             target(ui, "then", &mut guard.to, info);
-            ui.weak(t(if hub { "guard_hub" } else { "guard_computer" }));
+            hint(ui, t(if hub { "guard_hub" } else { "guard_computer" }));
             let ready = !guard.name.trim().is_empty() && !guard.seen.is_empty() && !guard.actions.is_empty();
             close = save(ui, ready, || {
                 requests.push(Request::SetGuard(Guard { name: guard.name.trim().to_owned(), ..guard.clone() }));
@@ -163,13 +168,13 @@ impl Rules {
 }
 
 fn name_field(ui: &mut Ui, name: &mut String) {
-    ui.add(egui::TextEdit::singleline(name).hint_text(t("name")).desired_width(220.0));
+    ui.add(egui::TextEdit::singleline(name).hint_text(t("name")).desired_width(260.0).margin(egui::vec2(10.0, 7.0)));
 }
 
 /// Gives whether it is finished with, saved or not.
 fn save(ui: &mut Ui, ready: bool, keep: impl FnOnce()) -> bool {
     ui.horizontal(|ui| {
-        let saved = ui.add_enabled(ready, egui::Button::new(t("save"))).clicked();
+        let saved = ui.add_enabled(ready, theme::primary(ui, t("save"))).clicked();
         if saved {
             keep();
         }
@@ -180,7 +185,7 @@ fn save(ui: &mut Ui, ready: bool, keep: impl FnOnce()) -> bool {
 
 fn toggle<T: PartialEq>(ui: &mut Ui, all: &mut Vec<T>, one: T, text: &str) {
     let on = all.contains(&one);
-    if ui.selectable_label(on, text).clicked() {
+    if ui.add(egui::Button::selectable(on, text).frame_when_inactive(true)).clicked() {
         if on {
             all.retain(|x| *x != one);
         } else {

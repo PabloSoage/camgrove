@@ -88,6 +88,22 @@ async fn everything(home: &Home) {
     let nobody = Request::Do { action: Action::Email, on: true, to: Target::Group("None".into()) };
     assert!(matches!(home.ask(nobody).await, Response::Problem(Problem::Unknown)));
 
+    // The e-mail of the whole recorder: what each camera has stays.
+    let device = ids[0].device.clone();
+    let general = async || match home.ask(Request::General).await {
+        Response::General(g) => g,
+        other => panic!("{other:?}"),
+    };
+    let before = general().await;
+    assert_eq!(before.keys().collect::<Vec<_>>(), [&device], "a camera alone has none");
+    assert!(before[&device][&Action::Email]);
+    assert!(matches!(home.ask(Request::SetGeneral(device.clone(), Action::Email, false)).await, Response::Ok));
+    let after = general().await;
+    assert_eq!((after[&device][&Action::Email], after[&device][&Action::Recording]), (false, true));
+    assert!(yard.asked().iter().any(|(c, b)| *c == 311 && b.contains("<enable>31</enable>")));
+    let Response::Switches(on) = home.ask(Request::Switches(Target::All)).await else { panic!() };
+    assert!(on[&ids[0]][&Action::Email]);
+
     // An alert, its photo, and only one if it repeats.
     let mut news = home.news();
     gate.see(0, "MD", "people");

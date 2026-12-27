@@ -365,6 +365,12 @@ impl Fleet {
                 self.mail_here(&id).await?;
                 Response::Ok
             }
+            Request::General => Response::General(self.general().await),
+            Request::SetGeneral(device, action, on) => {
+                let switch = action.switch().ok_or(Problem::Unsupported)?;
+                self.camera(&CameraId { device, channel: 0 }).await?.turn_in_general(switch, on).await?;
+                Response::Ok
+            }
             Request::Discover => Response::Found(discover().await),
             Request::Ping => Response::Ok,
             // The hub answers these.
@@ -576,6 +582,26 @@ impl Fleet {
         }
         results.extend(all.join_all().await);
         results
+    }
+
+    async fn general(&self) -> BTreeMap<String, BTreeMap<Action, bool>> {
+        let devices = self.home().devices.into_iter().filter(|d| d.problem.is_none());
+        let devices = devices.map(|d| CameraId { device: d.id, channel: 0 }).collect();
+        let read = |camera: Camera, _| async move {
+            let mut on = BTreeMap::new();
+            if camera.device().recorder {
+                for action in [Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording] {
+                    if let Some(switch) = action.switch()
+                        && let Ok(is) = camera.is_on_in_general(switch).await
+                    {
+                        on.insert(action, is);
+                    }
+                }
+            }
+            Ok(on)
+        };
+        let all = self.each(devices, read).await;
+        all.into_iter().filter_map(|(id, on)| Some((id.device, on.ok().filter(|o| !o.is_empty())?))).collect()
     }
 
     async fn switches(&self, to: &Target) -> Result<BTreeMap<CameraId, BTreeMap<Action, bool>>, Problem> {

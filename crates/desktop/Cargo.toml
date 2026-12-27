@@ -20,9 +20,10 @@ eframe = { version = "0.38.1", default-features = false, features = ["clipboard"
 # The arrows and the other signs of the buttons.
 egui = { version = "0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
 egui_glow = "0.38.1"
+egui-phosphor = "0.15"
 ffmpeg-sys-next = { version = "8", default-features = false, features = ["avcodec"] }
 camgrove-core.workspace = true
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
 libc = "0.2"
 serde_json.workspace = true

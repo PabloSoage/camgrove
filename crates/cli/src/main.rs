@@ -81,6 +81,17 @@ enum What {
     On(Turn),
     /// Turn something off in all the cameras, or in some.
     Off(Turn),
+    /// The switches that a recorder has over those of its cameras, or change one. What each has stays as it was.
+    General {
+        /// Its identifier, as `list` says.
+        #[arg(requires = "action")]
+        device: Option<String>,
+        /// Which one.
+        action: Option<What2>,
+        /// Turn it off, instead of on.
+        #[arg(long, requires = "action")]
+        off: bool,
+    },
     /// Save a photo of now.
     Photo {
         /// The camera.
@@ -359,6 +370,18 @@ async fn run(cli: Cli) -> Result {
         What::LeaveOut { action, cameras } => drop(ask(&home, Request::SetLeftOut(action.into(), cameras)).await?),
         What::On(t) => turn(&home, t, true).await?,
         What::Off(t) => turn(&home, t, false).await?,
+        What::General { device: Some(device), action: Some(action), off } => {
+            drop(ask(&home, Request::SetGeneral(device, action.into(), !off)).await?);
+        }
+        What::General { .. } => {
+            if let Response::General(all) = ask(&home, Request::General).await? {
+                for (device, switches) in all {
+                    for (action, on) in switches {
+                        println!("{device}  {action:?}: {}", if on { "on" } else { "off" });
+                    }
+                }
+            }
+        }
         What::Record { camera, seconds } => drop(ask(&home, Request::RecordNow(camera, seconds)).await?),
         What::Patrol { camera, id: Some(id), stop } => drop(ask(&home, Request::Patrol(camera, id, !stop)).await?),
         What::Patrol { camera, .. } => {

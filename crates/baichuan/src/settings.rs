@@ -37,6 +37,17 @@ impl Switch {
             Self::Privacy => (cmd::PRIVACY, cmd::SET_PRIVACY),
         }
     }
+
+    /// The messages of the switch that a recorder has over those of its cameras.
+    fn general(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Recording => Some((308, 309)),
+            Self::Email => Some((310, 311)),
+            Self::Push => Some((314, 315)),
+            Self::SirenOnAlarm => Some((316, 317)),
+            Self::Privacy => None,
+        }
+    }
 }
 
 /// How a stream is set.
@@ -96,6 +107,23 @@ impl Camera {
             return self.ask(cmd::SET_PRIVACY, Some(channel), &xml::body("sleepState", &inside)).await.map(drop);
         }
         self.change(what.commands(), channel, |d| d.set("enable", u8::from(on))).await
+    }
+
+    /// Whether a recorder lets its cameras do this at all, whatever each of them says.
+    pub async fn is_on_in_general(&self, what: Switch) -> Result<bool, Error> {
+        let (get, _) = what.general().ok_or(Error::Unsupported)?;
+        let d = self.ask(get, None, "").await?;
+        d.number::<u8>("mainSwitch").map(|n| n != 0).ok_or(Error::Unsupported)
+    }
+
+    /// Lets the cameras of a recorder do this, or none of them. What each has stays as it was.
+    pub async fn turn_in_general(&self, what: Switch, on: bool) -> Result<(), Error> {
+        let (get, set) = what.general().ok_or(Error::Unsupported)?;
+        let mut d = self.ask(get, None, "").await?;
+        if !d.set("mainSwitch", u8::from(on)) {
+            return Err(Error::Unsupported);
+        }
+        self.ask(set, None, &d.document()).await.map(drop)
     }
 
     /// Sounds the siren now, or stops it.

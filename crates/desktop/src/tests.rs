@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use camgrove_core::baichuan::cmd;
 use camgrove_core::baichuan::mock::{Mock, Model};
 use camgrove_core::{Fleet, Home, Hub, Login, Request, Response, Store};
 use eframe::egui::accesskit::Role;
@@ -147,14 +148,9 @@ fn the_siren_the_voice_and_the_rounds() {
 
     trial.press(t("record_there"));
     trial.told("<manualRec");
-    let start = Instant::now();
-    while !trial.texts().iter().any(|x| x.starts_with('⟳')) {
-        assert!(start.elapsed() < Duration::from_secs(5), "there are no rounds: {:?}", trial.texts());
-        std::thread::sleep(Duration::from_millis(20));
-        trial.window.step();
-    }
-    let round = trial.texts().into_iter().find(|x| x.starts_with('⟳')).unwrap();
-    trial.press(&round);
+    // The rounds are where the camera is moved.
+    trial.press(t("move"));
+    trial.press("Night");
     trial.told("Patrol</command>");
 
     trial.press(t("settings"));
@@ -181,6 +177,24 @@ fn a_recorder_is_entered_by_hand() {
     // Its four cameras are at the left.
     trial.until(|w| w.query_all_by_role(Role::PasswordInput).next().is_none());
     trial.until(|w| w.query_all_by_label_contains("Mock").count() >= 4);
+
+    // The e-mail of the whole recorder is on, and that of its cameras is not: turning it on is for them.
+    let told =
+        |mock: &Mock, cmd, what: &str| mock.asked().iter().filter(|(c, b)| *c == cmd && b.contains(what)).count();
+    let email = t("action_email");
+    trial.until(|w| w.query_by_label(email).is_some());
+    trial.until(|w| w.query_all_by_label_contains(t("off_in_all")).count() >= 2);
+    trial.press(email);
+    trial.until(|_| told(&recorder, cmd::SET_EMAIL, "<enable>1") == 4);
+    assert_eq!(told(&recorder, 311, ""), 0);
+    // Off is for the recorder, and what each camera has stays.
+    trial.until(|w| w.query_all_by_label_contains(t("on_in_all")).next().is_some());
+    trial.press(email);
+    trial.until(|_| told(&recorder, 311, "<mainSwitch>0") == 1);
+    trial.until(|w| w.query_all_by_label_contains(t("general_off")).next().is_some());
+    trial.press(email);
+    trial.until(|_| told(&recorder, 311, "<mainSwitch>1") == 1);
+    assert_eq!((told(&recorder, cmd::SET_EMAIL, "<enable>0"), told(&recorder, cmd::SET_EMAIL, "<enable>1")), (0, 4));
 }
 
 #[test]

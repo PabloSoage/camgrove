@@ -6,6 +6,7 @@ use camgrove_core::{CameraId, Chime, Field, Request, User, UserChange};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
 use crate::text::{t, word};
+use crate::theme::{self, card, hint, icon, row, switch};
 
 /// What is known of it.
 #[derive(Default)]
@@ -86,7 +87,7 @@ fn grid(ui: &mut Ui, field: &mut Field, columns: usize, can: bool) {
     } else {
         ui.data_mut(|d| d.remove::<u8>(id));
     }
-    let on = ui.visuals().selection.bg_fill;
+    let on = theme::look(ui).accent;
     painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
     // One for each run of marked squares, and not one for each square.
     for row in 0..rows {
@@ -100,7 +101,7 @@ fn grid(ui: &mut Ui, field: &mut Field, columns: usize, can: bool) {
             x += run.max(1);
         }
     }
-    let line = egui::Stroke::new(1.0, Color32::from_gray(110));
+    let line = egui::Stroke::new(1.0, theme::look(ui).line);
     let (across, down) = if rows == 7 { (24, 7) } else { (16, 9) };
     for i in 0..=across {
         let x = area.min.x + area.width() * i as f32 / across as f32;
@@ -139,7 +140,7 @@ fn grid(ui: &mut Ui, field: &mut Field, columns: usize, can: bool) {
 /// Everything, with its own names.
 pub fn documents(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Orders) {
     let shown = egui::CollapsingHeader::new(RichText::new(t("advanced")).heading()).show(ui, |ui| {
-        ui.weak(t("advanced_about"));
+        hint(ui, t("advanced_about"));
         let Some(names) = &about.documents else {
             ui.spinner();
             return;
@@ -157,7 +158,7 @@ pub fn documents(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Or
         let Some((name, fields)) = &mut about.open else { return };
         let can = !name.ends_with('*');
         if !can {
-            ui.weak(t("only_read"));
+            hint(ui, t("only_read"));
         }
         let size = |f: &Field| Some((last(&f.path).0.to_owned(), f.value.parse().ok()?));
         let sizes = fields.iter().filter(|f| last(&f.path).1 == "columns").filter_map(size).collect();
@@ -168,7 +169,7 @@ pub fn documents(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Or
                 let secret = name.to_lowercase().contains("password") || name == "key";
                 if name.to_lowercase().contains("enable") && ["0", "1"].contains(&f.value.as_str()) {
                     let mut on = f.value == "1";
-                    if ui.add_enabled(can, egui::Checkbox::without_text(&mut on)).changed() {
+                    if ui.add_enabled_ui(can, |ui| theme::toggle(ui, &mut on, &name).changed()).inner {
                         f.value = u8::from(on).to_string();
                     }
                 } else {
@@ -207,90 +208,102 @@ pub fn documents(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Or
     orders.look |= shown.fully_open() && about.documents.is_none();
 }
 
+fn field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).desired_width(150.0).margin(vec2(10.0, 7.0))
+}
+
 /// Who can enter the device with its password.
 pub fn users(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Orders) {
     let Some(users) = &about.users else { return };
-    ui.heading(t("users"));
     let mut change = |c| orders.requests.push(Request::ChangeUser(id.device.clone(), c));
     let new = &mut about.new;
-    for u in users {
-        ui.horizontal(|ui| {
-            ui.strong(&u.name);
-            ui.weak(t(if u.admin { "user_admin" } else { "user_looks" }));
-            ui.menu_button(t("new_password"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut new.password).password(true));
-                if ui.add_enabled(!new.password.is_empty(), egui::Button::new(t("save"))).clicked() {
-                    change(UserChange::Password(u.name.clone(), std::mem::take(&mut new.password)));
-                    ui.close();
-                }
+    card(ui, |ui| {
+        ui.heading(t("users"));
+        for u in users {
+            row(ui, &u.name, t(if u.admin { "user_admin" } else { "user_looks" }), |ui| {
+                ui.menu_button(icon::TRASH, |ui| {
+                    if ui.add(theme::danger(ui, &format!("{}: {}", t("remove"), u.name), true)).clicked() {
+                        change(UserChange::Remove(u.name.clone()));
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text(t("remove"));
+                ui.menu_button(t("new_password"), |ui| {
+                    ui.add(field(&mut new.password).password(true));
+                    if ui.add_enabled(!new.password.is_empty(), theme::primary(ui, t("save"))).clicked() {
+                        change(UserChange::Password(u.name.clone(), std::mem::take(&mut new.password)));
+                        ui.close();
+                    }
+                });
             });
-            ui.menu_button(t("remove"), |ui| {
-                if ui.button(format!("{}: {}", t("remove"), u.name)).clicked() {
-                    change(UserChange::Remove(u.name.clone()));
-                    ui.close();
-                }
-            });
-        });
-    }
-    ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut new.name).hint_text(t("user")).desired_width(140.0));
-        let password = egui::TextEdit::singleline(&mut new.password).password(true).hint_text(t("password"));
-        ui.add(password.desired_width(140.0));
-        ui.checkbox(&mut new.admin, t("user_admin"));
-        let ready = !new.name.trim().is_empty() && !new.password.is_empty();
-        if ui.add_enabled(ready, egui::Button::new(t("new_user"))).clicked() {
-            let Newcomer { name, password, admin } = std::mem::take(new);
-            change(UserChange::Add(User { name: name.trim().to_owned(), admin }, password));
         }
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.add(field(&mut new.name).hint_text(t("user")));
+            ui.add(field(&mut new.password).password(true).hint_text(t("password")));
+            let ready = !new.name.trim().is_empty() && !new.password.is_empty();
+            if ui.add_enabled(ready, egui::Button::new(t("new_user"))).clicked() {
+                let Newcomer { name, password, admin } = std::mem::take(new);
+                change(UserChange::Add(User { name: name.trim().to_owned(), admin }, password));
+            }
+        });
+        switch(ui, &mut new.admin, t("user_admin"), "");
     });
 }
 
 /// Chimes, a place to go back to, and the scenes of a hub.
 pub fn extras(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Orders) {
     if let Some((on, seconds)) = &mut about.watch {
-        ui.separator();
-        let set = |on, seconds, here| Request::SetWatchPoint { camera: id.clone(), on, seconds, here };
-        if ui.checkbox(on, t("watch_point")).changed() {
-            orders.requests.push(set(*on, *seconds, false));
-        }
-        let slider = ui.add(egui::Slider::new(seconds, 10..=300).text(t("watch_point_seconds")));
-        if slider.drag_stopped() || slider.lost_focus() {
-            orders.requests.push(set(*on, *seconds, false));
-        }
-        if ui.button(t("watch_point_here")).clicked() {
-            orders.requests.push(set(*on, *seconds, true));
-        }
-    }
-    for c in &mut about.chimes {
-        ui.separator();
-        ui.heading(format!("{}: {}", t("chimes"), c.name));
-        let volume = ui.add(egui::Slider::new(&mut c.volume, 0..=4).text(t("chime_volume")));
-        let mut changed = volume.drag_stopped() || volume.lost_focus();
-        changed |= ui.checkbox(&mut c.led, t("chime_led")).changed();
-        for (what, on, _) in &mut c.sounds {
-            changed |= ui.checkbox(on, word("seen", if what == "md" { "motion" } else { what })).changed();
-        }
-        if changed {
-            orders.requests.push(Request::SetChime(id.clone(), c.clone()));
-        }
-        ui.horizontal(|ui| {
-            if ui.button(t("chime_ring")).clicked() {
-                orders.requests.push(Request::Ring(id.clone(), c.id, 1));
+        card(ui, |ui| {
+            let set = |on, seconds, here| Request::SetWatchPoint { camera: id.clone(), on, seconds, here };
+            if switch(ui, on, t("watch_point"), "") {
+                orders.requests.push(set(*on, *seconds, false));
             }
-            if ui.button(t("chime_silence")).clicked() {
-                orders.requests.push(Request::SilenceChime(id.clone(), c.id, 3600));
+            let mut value = *seconds as i32;
+            let slider = row(ui, t("watch_point_seconds"), "", |ui| theme::slider(ui, &mut value, 10..=300));
+            *seconds = value as u32;
+            if slider.drag_stopped() || slider.lost_focus() {
+                orders.requests.push(set(*on, *seconds, false));
+            }
+            if ui.button(t("watch_point_here")).clicked() {
+                orders.requests.push(set(*on, *seconds, true));
             }
         });
     }
-    if let Some((now, all)) = &mut about.scenes {
-        ui.separator();
-        ui.heading(t("scenes"));
-        ui.horizontal_wrapped(|ui| {
-            let none = (None, t("no_scene").to_owned());
-            for (n, name) in std::iter::once(none).chain(all.iter().map(|(n, name)| (Some(*n), name.clone()))) {
-                if ui.radio_value(now, n, name).changed() {
-                    orders.requests.push(Request::SetScene(id.device.clone(), n));
+    for c in &mut about.chimes {
+        card(ui, |ui| {
+            ui.heading(format!("{}: {}", t("chimes"), c.name));
+            let mut value = c.volume as i32;
+            let volume = row(ui, t("chime_volume"), "", |ui| theme::slider(ui, &mut value, 0..=4));
+            c.volume = value as _;
+            let mut changed = volume.drag_stopped() || volume.lost_focus();
+            changed |= switch(ui, &mut c.led, t("chime_led"), "");
+            for (what, on, _) in &mut c.sounds {
+                changed |= switch(ui, on, &word("seen", if what == "md" { "motion" } else { what }), "");
+            }
+            if changed {
+                orders.requests.push(Request::SetChime(id.clone(), c.clone()));
+            }
+            ui.horizontal(|ui| {
+                if ui.button(t("chime_ring")).clicked() {
+                    orders.requests.push(Request::Ring(id.clone(), c.id, 1));
                 }
+                if ui.button(t("chime_silence")).clicked() {
+                    orders.requests.push(Request::SilenceChime(id.clone(), c.id, 3600));
+                }
+            });
+        });
+    }
+    if let Some((now, all)) = &mut about.scenes {
+        card(ui, |ui| {
+            ui.heading(t("scenes"));
+            let none = (None, t("no_scene").to_owned());
+            let all: Vec<_> =
+                std::iter::once(none).chain(all.iter().map(|(n, name)| (Some(*n), name.clone()))).collect();
+            if let Some(n) = theme::tabs(ui, now, &all) {
+                *now = n;
+                orders.requests.push(Request::SetScene(id.device.clone(), n));
             }
         });
     }

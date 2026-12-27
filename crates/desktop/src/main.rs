@@ -7,11 +7,14 @@ mod decode;
 mod keep;
 mod live;
 mod paint;
+#[cfg(debug_assertions)]
+mod pictures;
 mod rules;
 mod sound;
 #[cfg(test)]
 mod tests;
 mod text;
+mod theme;
 mod update;
 
 use eframe::egui;
@@ -34,6 +37,11 @@ fn main() -> eframe::Result {
         let app = app::App::new(window, keep::store()?, sound::microphone)?;
         // Without a word if it cannot be: not every home has internet.
         app.look_for_updates(false);
+        #[cfg(debug_assertions)]
+        let app = match pictures::Pictures::wanted(app) {
+            Ok(p) => return Ok(Box::new(p) as Box<dyn eframe::App>),
+            Err(app) => app,
+        };
         Ok(Box::new(app) as Box<dyn eframe::App>)
     };
     eframe::run_native("Camgrove", options, Box::new(move |c| open(&c.egui_ctx)))

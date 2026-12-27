@@ -296,6 +296,10 @@ pub enum Request {
     Anywhere(String, bool),
     /// Tells a camera to send its e-mails to the hub, instead of where it did.
     MailHere(CameraId),
+    /// The switches that recorders have over those of their cameras. Answers [`Response::General`].
+    General,
+    /// Lets the cameras of a device do something, or none of them. What each has stays as it was.
+    SetGeneral(String, Action, bool),
 }
 
 /// The answer to a [`Request`].
@@ -356,6 +360,8 @@ pub enum Response {
     SecondLens(bool),
     /// Who can enter.
     Users(Vec<User>),
+    /// What each device lets its cameras do. Those without such switches are not there.
+    General(BTreeMap<String, BTreeMap<Action, bool>>),
 }
 
 /// The cameras and the groups.

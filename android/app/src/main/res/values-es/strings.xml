@@ -384,4 +384,14 @@
     <string name="user_looks">Solo puede mirar</string>
     <string name="check_updates">Buscar una versión nueva</string>
     <string name="open_folder">Abrir la carpeta</string>
+    <string name="general_off">Apagado en el NVR</string>
+    <string name="general_of">Todo %1$s</string>
+    <string name="general_detail">El interruptor general del NVR. Lo que tenga cada cámara queda como estaba.</string>
+    <string name="general_off_detail">Está apagado en el NVR: hasta que lo actives aquí, no lo hace ninguna cámara.</string>
+    <string name="by_camera">cámara a cámara</string>
+    <string name="replies">Respuestas</string>
+    <string name="quality">Calidad</string>
+    <string name="section_alarms">Avisos y grabación</string>
+    <string name="months">Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre</string>
+    <string name="choose_recording">Elige un día y qué ver</string>
 </resources>
