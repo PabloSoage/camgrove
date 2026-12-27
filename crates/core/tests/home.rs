@@ -4,15 +4,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use garita_baichuan::cmd;
-use garita_baichuan::mock::{Mock, Model};
-use garita_core::*;
+use camgrove_baichuan::cmd;
+use camgrove_baichuan::mock::{Mock, Model};
+use camgrove_core::*;
 
 struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("garita-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("camgrove-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         Self(path)
     }
@@ -255,7 +255,8 @@ async fn a_hub_only_lets_in_who_it_knows_and_an_app_only_trusts_its_hub() {
 
 #[test]
 fn bad_links_are_refused() {
-    for link in ["", "garita://", "garita://host/00", "https://host:1/00", "garita://h:1/zz", "garita://h:1/é"] {
+    for link in ["", "camgrove://", "camgrove://host/00", "https://host:1/00", "camgrove://h:1/zz", "camgrove://h:1/é"]
+    {
         assert!(link.parse::<Pairing>().is_err(), "{link}");
     }
 }

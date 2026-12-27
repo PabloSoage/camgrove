@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use garita_core::{CameraId, Home, Measured, Media, Meter, Moment, Mp4, Problem, Quality, VideoCodec};
+use camgrove_core::{CameraId, Home, Measured, Media, Meter, Moment, Mp4, Problem, Quality, VideoCodec};
 use ndk::media::media_codec::{AsyncNotifyCallback, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
@@ -80,7 +80,7 @@ impl Player {
         sound: bool,
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared { sound: sound.into(), speed: 100.into(), ..Shared::default() });
-        let (to, name) = (shared.clone(), "garita-live".to_owned());
+        let (to, name) = (shared.clone(), "camgrove-live".to_owned());
         let thread = std::thread::Builder::new()
             .name(name)
             .spawn(move || runtime.block_on(play(&to, &home, &source, window.as_ref())))?;

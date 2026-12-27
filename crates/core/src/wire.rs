@@ -2,7 +2,7 @@
 
 use std::io::{Error, ErrorKind, Result};
 
-use garita_baichuan::{Moment, Quality};
+use camgrove_baichuan::{Moment, Quality};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};

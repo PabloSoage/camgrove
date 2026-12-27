@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import org.json.JSONArray
 import org.json.JSONObject

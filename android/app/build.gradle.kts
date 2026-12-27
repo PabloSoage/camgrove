@@ -7,13 +7,13 @@ plugins {
 val abis = providers.gradleProperty("abi").orNull?.let { listOf(it) } ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 android {
-    namespace = "io.github.pablosoage.garita"
+    namespace = "io.github.pablosoage.camgrove"
     // 37.1: the least that Compose 1.13 takes.
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "io.github.pablosoage.garita"
+        applicationId = "io.github.pablosoage.camgrove"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
@@ -95,7 +95,7 @@ val buildRust = tasks.register<Exec>("buildRust") {
     outputs.dir("src/main/jniLibs")
     commandLine(
         listOf(if (cargo.exists()) cargo.absolutePath else "cargo", "ndk") + abis.flatMap { listOf("-t", it) } +
-            listOf("--platform", "29", "-o", "android/app/src/main/jniLibs", "build", "--release", "-p", "garita-android"),
+            listOf("--platform", "29", "-o", "android/app/src/main/jniLibs", "build", "--release", "-p", "camgrove-android"),
     )
 }
 

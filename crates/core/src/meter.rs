@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use garita_baichuan::{Media, VideoCodec};
+use camgrove_baichuan::{Media, VideoCodec};
 use serde::{Deserialize, Serialize};
 
 const WINDOW: u32 = 3_000_000;

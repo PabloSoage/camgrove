@@ -4,8 +4,8 @@
 use std::ffi::c_void;
 use std::ptr;
 
+use camgrove_core::VideoCodec;
 use ffmpeg_sys_next as ff;
-use garita_core::VideoCodec;
 
 use crate::paint::Picture;
 

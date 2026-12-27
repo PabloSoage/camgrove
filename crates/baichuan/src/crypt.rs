@@ -1,6 +1,6 @@
 //! What the cameras call encryption. It is theirs and cannot be changed from here: a XOR with a fixed
 //! key until the login, and AES-128-CFB with a fixed IV and a key made of the password after it. It
-//! keeps nobody out who can record the network, which is why garita has a hub to be used from outside.
+//! keeps nobody out who can record the network, which is why camgrove has a hub to be used from outside.
 
 use aes::Aes128;
 use cfb_mode::cipher::{AsyncStreamCipher, KeyIvInit};

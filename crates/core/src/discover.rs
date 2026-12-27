@@ -3,7 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::time::Duration;
 
-use garita_baichuan::Camera;
+use camgrove_baichuan::Camera;
 use tokio::task::JoinSet;
 
 /// The addresses of the cameras in the same /24 network. It takes about two seconds. Those with a battery

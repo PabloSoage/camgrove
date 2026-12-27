@@ -401,6 +401,87 @@ dependencies = [
 ]
 
 [[package]]
+name = "camgrove"
+version = "0.1.0"
+dependencies = [
+ "camgrove-core",
+ "clap",
+ "qrcode",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "camgrove-android"
+version = "0.1.0"
+dependencies = [
+ "camgrove-core",
+ "jni 0.21.1",
+ "ndk",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "camgrove-baichuan"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "camgrove-baichuan",
+ "cfb-mode",
+ "md-5",
+ "quick-xml 0.43.0",
+ "serde",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "camgrove-core"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "camgrove-baichuan",
+ "camgrove-core",
+ "jiff",
+ "postcard",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "camgrove-desktop"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "camgrove-core",
+ "cpal",
+ "eframe",
+ "egui",
+ "egui_glow",
+ "ffmpeg-sys-next",
+ "image",
+ "jiff",
+ "libc",
+ "sys-locale",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+ "winresource",
+]
+
+[[package]]
 name = "cc"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1173,87 +1254,6 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "garita"
-version = "0.1.0"
-dependencies = [
- "clap",
- "garita-core",
- "qrcode",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "garita-android"
-version = "0.1.0"
-dependencies = [
- "garita-core",
- "jni 0.21.1",
- "ndk",
- "qrcode",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "garita-baichuan"
-version = "0.1.0"
-dependencies = [
- "aes",
- "bytes",
- "cfb-mode",
- "garita-baichuan",
- "md-5",
- "quick-xml 0.43.0",
- "serde",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "garita-core"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "bytes",
- "garita-baichuan",
- "garita-core",
- "jiff",
- "postcard",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
-name = "garita-desktop"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "cpal",
- "eframe",
- "egui",
- "egui_glow",
- "ffmpeg-sys-next",
- "garita-core",
- "image",
- "jiff",
- "libc",
- "sys-locale",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.61.2",
- "winresource",
 ]
 
 [[package]]

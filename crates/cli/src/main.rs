@@ -1,13 +1,13 @@
-//! `garita`: the cameras from the terminal, and the hub.
+//! `camgrove`: the cameras from the terminal, and the hub.
 
 use std::error::Error;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use camgrove_core::baichuan::mock::{Mock, Model};
+use camgrove_core::*;
 use clap::{Parser, Subcommand, ValueEnum};
-use garita_core::baichuan::mock::{Mock, Model};
-use garita_core::*;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -16,10 +16,10 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 #[command(version)]
 struct Cli {
     /// Where the settings are. They have the passwords of the cameras.
-    #[arg(long, env = "GARITA_CONFIG", global = true)]
+    #[arg(long, env = "CAMGROVE_CONFIG", global = true)]
     config: Option<PathBuf>,
     /// Use a hub instead: the link it gives.
-    #[arg(long, env = "GARITA_HUB", hide_env_values = true, global = true)]
+    #[arg(long, env = "CAMGROVE_HUB", hide_env_values = true, global = true)]
     hub: Option<String>,
     #[command(subcommand)]
     what: What,
@@ -41,7 +41,7 @@ enum What {
     },
     /// Look for cameras in this network.
     Find,
-    /// Add a camera or a recorder. The password is asked, or taken from GARITA_PASSWORD.
+    /// Add a camera or a recorder. The password is asked, or taken from CAMGROVE_PASSWORD.
     Add {
         /// Its address.
         host: String,
@@ -221,10 +221,10 @@ impl From<What2> for Action {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let filter =
-        tracing_subscriber::EnvFilter::try_from_env("GARITA_LOG").unwrap_or_else(|_| "warn,garita=info".into());
+        tracing_subscriber::EnvFilter::try_from_env("CAMGROVE_LOG").unwrap_or_else(|_| "warn,camgrove=info".into());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
     if let Err(e) = run(Cli::parse()).await {
-        eprintln!("garita: {e}");
+        eprintln!("camgrove: {e}");
         std::process::exit(1);
     }
 }
@@ -236,7 +236,7 @@ fn settings() -> PathBuf {
     } else {
         var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
     };
-    folder.unwrap_or_default().join("garita/hub.json")
+    folder.unwrap_or_default().join("camgrove/hub.json")
 }
 
 async fn ask(home: &Home, request: Request) -> Result<Response> {
@@ -278,7 +278,7 @@ async fn run(cli: Cli) -> Result {
             }
         }
         What::Add { host, port, user } => {
-            let password = match std::env::var("GARITA_PASSWORD") {
+            let password = match std::env::var("CAMGROVE_PASSWORD") {
                 Ok(p) => p,
                 Err(_) => {
                     eprint!("Password of {user} in {host} (it will be seen): ");

@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use garita_baichuan::Live;
-use garita_baichuan::Media;
+use camgrove_baichuan::Live;
+use camgrove_baichuan::Media;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -117,7 +117,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use garita_baichuan::VideoCodec;
+    use camgrove_baichuan::VideoCodec;
 
     use super::*;
 

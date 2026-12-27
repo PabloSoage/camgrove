@@ -1,7 +1,7 @@
 //! In Windows: the icon, and the libraries of the system that FFmpeg needs when it is linked in.
 
 fn main() {
-    let icon = "../../assets/logo/garita.ico";
+    let icon = "../../assets/logo/camgrove.ico";
     println!("cargo:rerun-if-changed={icon}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut resources = winresource::WindowsResource::new();

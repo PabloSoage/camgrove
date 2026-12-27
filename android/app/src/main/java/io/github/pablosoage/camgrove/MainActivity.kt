@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import android.Manifest
 import android.content.Context
@@ -33,29 +33,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import io.github.pablosoage.garita.ui.AddCameraScreen
-import io.github.pablosoage.garita.ui.AlertModesScreen
-import io.github.pablosoage.garita.ui.AlertsTab
-import io.github.pablosoage.garita.ui.CameraSettingsScreen
-import io.github.pablosoage.garita.ui.DocumentScreen
-import io.github.pablosoage.garita.ui.DocumentsScreen
-import io.github.pablosoage.garita.ui.Confirm
-import io.github.pablosoage.garita.ui.GroupScreen
-import io.github.pablosoage.garita.ui.GuardScreen
-import io.github.pablosoage.garita.ui.HomeTab
-import io.github.pablosoage.garita.ui.HubScreen
-import io.github.pablosoage.garita.ui.LiveScreen
-import io.github.pablosoage.garita.ui.LockScreen
-import io.github.pablosoage.garita.ui.ModeScreen
-import io.github.pablosoage.garita.ui.Navigation
-import io.github.pablosoage.garita.ui.Place
-import io.github.pablosoage.garita.ui.RecordedScreen
-import io.github.pablosoage.garita.ui.RecordingsScreen
-import io.github.pablosoage.garita.ui.SettingsTab
-import io.github.pablosoage.garita.ui.Theme
-import io.github.pablosoage.garita.ui.WallScreen
-import io.github.pablosoage.garita.ui.useHub
-import io.github.pablosoage.garita.update.AppUpdate
+import io.github.pablosoage.camgrove.ui.AddCameraScreen
+import io.github.pablosoage.camgrove.ui.AlertModesScreen
+import io.github.pablosoage.camgrove.ui.AlertsTab
+import io.github.pablosoage.camgrove.ui.CameraSettingsScreen
+import io.github.pablosoage.camgrove.ui.DocumentScreen
+import io.github.pablosoage.camgrove.ui.DocumentsScreen
+import io.github.pablosoage.camgrove.ui.Confirm
+import io.github.pablosoage.camgrove.ui.GroupScreen
+import io.github.pablosoage.camgrove.ui.GuardScreen
+import io.github.pablosoage.camgrove.ui.HomeTab
+import io.github.pablosoage.camgrove.ui.HubScreen
+import io.github.pablosoage.camgrove.ui.LiveScreen
+import io.github.pablosoage.camgrove.ui.LockScreen
+import io.github.pablosoage.camgrove.ui.ModeScreen
+import io.github.pablosoage.camgrove.ui.Navigation
+import io.github.pablosoage.camgrove.ui.Place
+import io.github.pablosoage.camgrove.ui.RecordedScreen
+import io.github.pablosoage.camgrove.ui.RecordingsScreen
+import io.github.pablosoage.camgrove.ui.SettingsTab
+import io.github.pablosoage.camgrove.ui.Theme
+import io.github.pablosoage.camgrove.ui.WallScreen
+import io.github.pablosoage.camgrove.ui.useHub
+import io.github.pablosoage.camgrove.update.AppUpdate
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
                 // A link may come from anybody: it is asked before the cameras are changed for those of others.
                 link?.let { l ->
                     Confirm(
-                        stringResource(R.string.hub_ask, l.removePrefix("garita://").substringBefore('/')),
+                        stringResource(R.string.hub_ask, l.removePrefix("camgrove://").substringBefore('/')),
                         stringResource(R.string.use_a_hub), { link = null },
                     ) { Home.scope.launch { useHub(this@MainActivity, l) } }
                 }
@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun take(intent: Intent) {
-        intent.data?.takeIf { it.scheme == "garita" }?.let { link = it.toString() }
+        intent.data?.takeIf { it.scheme == "camgrove" }?.let { link = it.toString() }
         intent.getStringExtra(CAMERA)?.let {
             Alerts.dismiss(this, it)
             Navigation.only(Place.Live(it))

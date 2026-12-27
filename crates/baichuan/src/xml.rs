@@ -1,5 +1,5 @@
 //! Just enough XML: read a tree, change a value and write it again. Settings are changed in the
-//! document that the camera gave, so that what garita does not know of comes back as it was.
+//! document that the camera gave, so that what camgrove does not know of comes back as it was.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;

@@ -15,17 +15,17 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let filter =
-        tracing_subscriber::EnvFilter::try_from_env("GARITA_LOG").unwrap_or_else(|_| "warn,garita=info".into());
+        tracing_subscriber::EnvFilter::try_from_env("CAMGROVE_LOG").unwrap_or_else(|_| "warn,camgrove=info".into());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
-    let icon = include_bytes!("../../../assets/logo/garita-64.rgba").to_vec();
+    let icon = include_bytes!("../../../assets/logo/camgrove-64.rgba").to_vec();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Garita")
-            .with_app_id("garita")
+            .with_title("Camgrove")
+            .with_app_id("camgrove")
             .with_icon(egui::IconData { rgba: icon, width: 64, height: 64 })
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([720.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("Garita", options, Box::new(|c| Ok(Box::new(app::App::new(&c.egui_ctx)?))))
+    eframe::run_native("Camgrove", options, Box::new(|c| Ok(Box::new(app::App::new(&c.egui_ctx)?))))
 }

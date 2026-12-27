@@ -1,13 +1,13 @@
 # Security
 
 Please tell about problems in private, with
-[Report a vulnerability](https://github.com/PabloSoage/garita/security/advisories/new), and not in an issue. Only the last
+[Report a vulnerability](https://github.com/PabloSoage/camgrove/security/advisories/new), and not in an issue. Only the last
 version gets corrections.
 
 ## What to expect
 
-- **Between the cameras and garita**: a protocol of Reolink's own with weak encryption, a fixed key for the login and then
-  AES-128 with a fixed start and a key made from the password with MD5. garita cannot change what the camera speaks. **Do
+- **Between the cameras and camgrove**: a protocol of Reolink's own with weak encryption, a fixed key for the login and then
+  AES-128 with a fixed start and a key made from the password with MD5. camgrove cannot change what the camera speaks. **Do
   not open the ports of a camera to the internet.**
 - **Between the hub and the apps**: TLS 1.3 only, with X25519MLKEM768 only, for everything: orders, alerts, video and
   voice. The app accepts one certificate, the one whose fingerprint was in the pairing code. Each phone has a random key of

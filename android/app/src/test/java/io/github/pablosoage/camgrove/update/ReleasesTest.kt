@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.update
+package io.github.pablosoage.camgrove.update
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,9 +64,9 @@ class ReleasesTest {
     @Test
     fun oneApkForEveryAbi() {
         val assets = listOf(
-            Releases.Asset("garita-host-linux-x86_64-ubuntu26.04", "u/host", 1),
-            Releases.Asset("garita-windows-x86_64.exe", "u/exe", 1),
-            Releases.Asset("garita-android.apk", "u/apk", 1),
+            Releases.Asset("camgrove-host-linux-x86_64-ubuntu26.04", "u/host", 1),
+            Releases.Asset("camgrove-windows-x86_64.exe", "u/exe", 1),
+            Releases.Asset("camgrove-android.apk", "u/apk", 1),
         )
         assertEquals("u/apk", Releases.apkFor(assets, listOf("arm64-v8a"))!!.url)
     }
@@ -79,7 +79,7 @@ class ReleasesTest {
 
     @Test
     fun downloadsStayOnGitHub() {
-        assertTrue(Releases.isTrusted("https://github.com/PabloSoage/garita/releases/download/v1/a.apk"))
+        assertTrue(Releases.isTrusted("https://github.com/PabloSoage/camgrove/releases/download/v1/a.apk"))
         assertTrue(Releases.isTrusted("https://release-assets.githubusercontent.com/x?sig=1"))
         listOf(
             "http://github.com/a.apk", "https://github.com.example.org/a.apk", "https://github.com@example.org/a.apk",

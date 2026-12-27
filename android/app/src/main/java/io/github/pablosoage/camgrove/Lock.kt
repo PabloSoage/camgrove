@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import android.app.Activity
 import android.app.KeyguardManager

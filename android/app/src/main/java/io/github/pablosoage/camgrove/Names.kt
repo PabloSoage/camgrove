@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 /** The words of Rust, in the language of the phone. */
 object Names {

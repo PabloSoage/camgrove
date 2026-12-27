@@ -43,7 +43,7 @@ impl std::fmt::Debug for Pairing {
 
 impl std::fmt::Display for Pairing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "garita://{}/", self.address)?;
+        write!(f, "camgrove://{}/", self.address)?;
         self.fingerprint.iter().chain(&self.token).try_for_each(|b| write!(f, "{b:02x}"))
     }
 }
@@ -52,7 +52,7 @@ impl FromStr for Pairing {
     type Err = Problem;
 
     fn from_str(s: &str) -> Result<Self, Problem> {
-        let parts = s.trim().strip_prefix("garita://").and_then(|s| s.split_once('/'));
+        let parts = s.trim().strip_prefix("camgrove://").and_then(|s| s.split_once('/'));
         let (address, digits) = parts.ok_or(Problem::Unknown)?;
         let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
         let bytes: Option<Vec<u8>> =

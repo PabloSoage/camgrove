@@ -3,7 +3,7 @@
 
 use std::io::{self, Seek, SeekFrom, Write};
 
-use garita_baichuan::{Media, VideoCodec};
+use camgrove_baichuan::{Media, VideoCodec};
 
 const VIDEO: u32 = 1;
 const AUDIO: u32 = 2;

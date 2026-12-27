@@ -1,4 +1,4 @@
-# Builds the Windows program with FFmpeg linked in: target\release\garita-desktop.exe
+# Builds the Windows program with FFmpeg linked in: target\release\camgrove-desktop.exe
 #
 # FFmpeg comes from vcpkg (vcpkg.json): the one of Visual Studio or Build Tools (component "vcpkg
 # package manager"), one on PATH or in VCPKG_ROOT. The first time takes some minutes; it is kept.
@@ -33,8 +33,8 @@ $env:FFMPEG_DIR = "$root\$triplet"
 $what = $args[0]
 $rest = @($args | Select-Object -Skip 1)
 switch ($what) {
-    'clippy' { cargo clippy -p garita-desktop --all-targets @rest -- -D warnings }
-    'test' { cargo test -p garita-desktop @rest }
-    default { cargo build -p garita-desktop --release @args }
+    'clippy' { cargo clippy -p camgrove-desktop --all-targets @rest -- -D warnings }
+    'test' { cargo test -p camgrove-desktop @rest }
+    default { cargo build -p camgrove-desktop --release @args }
 }
 exit $LASTEXITCODE

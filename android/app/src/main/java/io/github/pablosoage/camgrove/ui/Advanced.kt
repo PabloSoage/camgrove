@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -41,12 +41,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.R
-import io.github.pablosoage.garita.objects
-import io.github.pablosoage.garita.request
-import io.github.pablosoage.garita.strings
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.R
+import io.github.pablosoage.camgrove.objects
+import io.github.pablosoage.camgrove.request
+import io.github.pablosoage.camgrove.strings
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject

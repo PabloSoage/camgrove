@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name" translatable="false">Garita</string>
+    <string name="app_name" translatable="false">Camgrove</string>
     <string name="back">Back</string>
     <string name="all">All</string>
     <string name="save">Save</string>
@@ -142,7 +142,7 @@
     <string name="hub">Hub</string>
     <string name="hub_none">Without a hub: straight to the cameras</string>
     <string name="hub_detail">A hub is a computer of your home, always on, that looks after the cameras for all the phones. It allows seeing them from outside with post-quantum encryption, and spends less battery.</string>
-    <string name="hub_link">Link of the hub (garita://…)</string>
+    <string name="hub_link">Link of the hub (camgrove://…)</string>
     <string name="hub_leave">Stop using this hub</string>
     <string name="hub_leave_detail">This phone will go straight to the cameras that you add here.</string>
     <string name="hub_ask">Use the hub %1$s? Its cameras will take the place of the ones here. Accept only if you asked for this link.</string>
@@ -150,7 +150,7 @@
     <string name="phones">Phones with access</string>
     <string name="share">Give access to another phone</string>
     <string name="share_name">Whose is it?</string>
-    <string name="share_detail">Open this code with the camera of the other phone, with Garita installed. Whoever has it can see your cameras.</string>
+    <string name="share_detail">Open this code with the camera of the other phone, with Camgrove installed. Whoever has it can see your cameras.</string>
     <string name="send_link">Send the link</string>
     <string name="version">Version %1$s</string>
     <string name="up_to_date">Up to date</string>

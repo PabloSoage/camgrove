@@ -1,5 +1,5 @@
 [package]
-name = "garita-baichuan"
+name = "camgrove-baichuan"
 description = "The protocol of Reolink cameras on port 9000: login, settings, events, live video and audio"
 version.workspace = true
 edition.workspace = true
@@ -25,7 +25,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-garita-baichuan = { path = ".", features = ["mock"] }
+camgrove-baichuan = { path = ".", features = ["mock"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
 [lints]

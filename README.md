@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/logo/garita.svg" width="112" alt=""></p>
+<p align="center"><img src="assets/logo/camgrove.svg" width="112" alt=""></p>
 
-# garita
+# camgrove
 
 A light client for Reolink cameras, written in Rust, for Android, Windows and Linux. It is meant for phones that are no
 longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
@@ -40,7 +40,7 @@ server, FTP, schedules painted over a week, detection zones painted over the pic
 
 ## The hub: from outside, without opening the cameras
 
-    garita hub --pair "Ana's phone"
+    camgrove hub --pair "Ana's phone"
 
 It runs in any computer that is always on, holds the only connection with each camera, and prints a QR code that the app
 scans. Phones talk only with it, over TLS 1.3 with the hybrid post-quantum key exchange X25519MLKEM768 and nothing older;
@@ -51,19 +51,19 @@ cameras. However many look, each camera sends its video once.
 
 - Remote access through Reolink's own servers (by the camera's UID). The hub is for that.
 - Alerts from a camera with a battery while it sleeps: it would have to stay connected, and the battery would last days.
-  Its own e-mail alerts do work, and garita configures them.
+  Its own e-mail alerts do work, and camgrove configures them.
 - Cameras tied to a Reolink account that refuse a local user.
 
 ## Building
 
 Rust 1.95 or later.
 
-    cargo test --workspace --exclude garita-desktop     # library, hub and terminal
-    cargo run -p garita -- demo                         # two simulated cameras, to try the apps
+    cargo test --workspace --exclude camgrove-desktop     # library, hub and terminal
+    cargo run -p camgrove -- demo                         # two simulated cameras, to try the apps
 
 - **Android**: Android SDK and NDK, JDK 21, `cargo install cargo-ndk`; then `./gradlew :app:assembleDebug` in `android`.
 - **Windows**: `scripts\build-windows.ps1` builds FFmpeg with vcpkg the first time, and links it in.
-- **Linux**: `libasound2-dev libclang-dev libavcodec-dev libavutil-dev pkg-config`, then `cargo build -p garita-desktop`.
+- **Linux**: `libasound2-dev libclang-dev libavcodec-dev libavutil-dev pkg-config`, then `cargo build -p camgrove-desktop`.
 
 ## How it is made
 
@@ -84,7 +84,7 @@ See [SECURITY.md](SECURITY.md), which also says how to tell about a problem in p
 To [reolink_aio](https://github.com/starkillerOG/reolink_aio), whose public code documents most of the protocol. See
 [THIRD_PARTY.md](THIRD_PARTY.md).
 
-garita is not made, endorsed or supported by Reolink. The name is only used to say which cameras it works with.
+camgrove is not made, endorsed or supported by Reolink. The name is only used to say which cameras it works with.
 
 ## License
 

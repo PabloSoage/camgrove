@@ -28,7 +28,7 @@ pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
 
 /// A new certificate and its key, in DER.
 pub(crate) fn new_identity() -> Result<(Vec<u8>, Vec<u8>), rcgen::Error> {
-    let own = rcgen::generate_simple_self_signed(["garita".to_owned()])?;
+    let own = rcgen::generate_simple_self_signed(["camgrove".to_owned()])?;
     Ok((own.cert.der().to_vec(), own.signing_key.serialize_der()))
 }
 

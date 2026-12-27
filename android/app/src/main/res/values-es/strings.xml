@@ -140,7 +140,7 @@
     <string name="hub">Central</string>
     <string name="hub_none">Sin central: directo a las cámaras</string>
     <string name="hub_detail">La central es un ordenador de tu casa, siempre encendido, que atiende las cámaras para todos los teléfonos. Permite verlas desde fuera con cifrado poscuántico y gasta menos batería.</string>
-    <string name="hub_link">Enlace de la central (garita://…)</string>
+    <string name="hub_link">Enlace de la central (camgrove://…)</string>
     <string name="hub_leave">Dejar de usar esta central</string>
     <string name="hub_leave_detail">Este teléfono irá directo a las cámaras que añadas aquí.</string>
     <string name="hub_ask">¿Usar la central %1$s? Sus cámaras ocuparán el lugar de las de aquí. Acepta solo si has pedido tú este enlace.</string>
@@ -148,7 +148,7 @@
     <string name="phones">Teléfonos con acceso</string>
     <string name="share">Dar acceso a otro teléfono</string>
     <string name="share_name">¿De quién es?</string>
-    <string name="share_detail">Abre este código con la cámara del otro teléfono, con Garita instalada. Quien lo tenga puede ver tus cámaras.</string>
+    <string name="share_detail">Abre este código con la cámara del otro teléfono, con Camgrove instalada. Quien lo tenga puede ver tus cámaras.</string>
     <string name="send_link">Enviar el enlace</string>
     <string name="version">Versión %1$s</string>
     <string name="up_to_date">Al día</string>

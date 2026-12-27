@@ -1,5 +1,5 @@
 [package]
-name = "garita"
+name = "camgrove"
 description = "Reolink cameras from the terminal, and the hub that looks after them"
 version.workspace = true
 edition.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
-garita-core = { workspace = true, features = ["mock"] }
+camgrove-core = { workspace = true, features = ["mock"] }
 qrcode = { version = "0.14", default-features = false }
 tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }

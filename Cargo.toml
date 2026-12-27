@@ -8,12 +8,12 @@ edition = "2024"
 rust-version = "1.95"
 authors = ["Pablo Soage"]
 license = "GPL-3.0-or-later"
-repository = "https://github.com/PabloSoage/garita"
+repository = "https://github.com/PabloSoage/camgrove"
 publish = false
 
 [workspace.dependencies]
-garita-baichuan = { path = "crates/baichuan" }
-garita-core = { path = "crates/core" }
+camgrove-baichuan = { path = "crates/baichuan" }
+camgrove-core = { path = "crates/core" }
 
 bytes = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

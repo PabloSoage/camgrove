@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-use garita_baichuan::mock::{Mock, Model};
-use garita_baichuan::settings::{Kind, Setting, Switch};
-use garita_baichuan::{Camera, Error, Event, Field, Login, Media, Preset, Quality, Recordings, Turn, VideoCodec, cmd};
+use camgrove_baichuan::mock::{Mock, Model};
+use camgrove_baichuan::settings::{Kind, Setting, Switch};
+use camgrove_baichuan::{
+    Camera, Error, Event, Field, Login, Media, Preset, Quality, Recordings, Turn, VideoCodec, cmd,
+};
 
 async fn camera(model: Model) -> (Mock, Camera) {
     let mock = Mock::start("127.0.0.1:0", model).await.unwrap();

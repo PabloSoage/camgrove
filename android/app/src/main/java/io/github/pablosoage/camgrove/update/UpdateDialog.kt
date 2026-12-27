@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.update
+package io.github.pablosoage.camgrove.update
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.pablosoage.garita.R
+import io.github.pablosoage.camgrove.R
 import java.io.File
 import kotlin.concurrent.thread
 

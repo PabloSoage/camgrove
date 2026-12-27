@@ -1,7 +1,7 @@
 //! The modes, which change many things at once, and the guards, which do things by themselves.
 
+use camgrove_core::{Action, Guard, HomeInfo, Request, Step, Target};
 use eframe::egui::{self, Ui};
-use garita_core::{Action, Guard, HomeInfo, Request, Step, Target};
 
 use crate::app::{SWITCHES, action_text, seen_text};
 use crate::text::t;

@@ -1,8 +1,8 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import androidx.activity.compose.LocalActivity
-import io.github.pablosoage.garita.Lock
-import io.github.pablosoage.garita.quietly
+import io.github.pablosoage.camgrove.Lock
+import io.github.pablosoage.camgrove.quietly
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Context
@@ -65,17 +65,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import io.github.pablosoage.garita.Alerts
-import io.github.pablosoage.garita.AlertService
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.Native
-import io.github.pablosoage.garita.R
-import io.github.pablosoage.garita.Seen
-import io.github.pablosoage.garita.request
-import io.github.pablosoage.garita.strings
-import io.github.pablosoage.garita.update.AppUpdate
-import io.github.pablosoage.garita.update.UpdateDialog
+import io.github.pablosoage.camgrove.Alerts
+import io.github.pablosoage.camgrove.AlertService
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.Native
+import io.github.pablosoage.camgrove.R
+import io.github.pablosoage.camgrove.Seen
+import io.github.pablosoage.camgrove.request
+import io.github.pablosoage.camgrove.strings
+import io.github.pablosoage.camgrove.update.AppUpdate
+import io.github.pablosoage.camgrove.update.UpdateDialog
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -317,7 +317,7 @@ fun HubScreen() = Page(stringResource(R.string.hub)) {
     var stopping by remember { mutableStateOf(false) }
     if (hub == null) {
         OutlinedTextField(link, { link = it.trim() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.hub_link)) })
-        Button({ Home.scope.launch { useHub(context, link) } }, Modifier.fillMaxWidth(), enabled = link.startsWith("garita://")) {
+        Button({ Home.scope.launch { useHub(context, link) } }, Modifier.fillMaxWidth(), enabled = link.startsWith("camgrove://")) {
             Text(stringResource(R.string.use_a_hub))
         }
         return@Page

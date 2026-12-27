@@ -6,4 +6,4 @@
   the sources and with the options of `vcpkg.json`; in Linux it is the one of the system.
 - **[Jetpack Compose and AndroidX](https://developer.android.com/jetpack)**, Apache-2.0, in the Android app.
 
-The Rust libraries that garita uses are in `Cargo.lock`; `cargo deny check` verifies their licenses.
+The Rust libraries that camgrove uses are in `Cargo.lock`; `cargo deny check` verifies their licenses.

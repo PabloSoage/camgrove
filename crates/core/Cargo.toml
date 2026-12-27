@@ -1,5 +1,5 @@
 [package]
-name = "garita-core"
+name = "camgrove-core"
 description = "The cameras of a home: groups, alerts, and the encrypted way to the hub"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ publish.workspace = true
 
 [features]
 # A camera that is not one, for the demo and the tests.
-mock = ["garita-baichuan/mock"]
+mock = ["camgrove-baichuan/mock"]
 
 [dependencies]
-garita-baichuan.workspace = true
+camgrove-baichuan.workspace = true
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 bytes.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated", "tzdb-bundle-platform"] }
@@ -28,7 +28,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tracing.workspace = true
 
 [dev-dependencies]
-garita-core = { path = ".", features = ["mock"] }
+camgrove-core = { path = ".", features = ["mock"] }
 
 [lints]
 workspace = true

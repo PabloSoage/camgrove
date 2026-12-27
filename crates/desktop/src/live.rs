@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use camgrove_core::{CameraId, Home, Measured, Media, Meter, Moment, Mp4, Problem, Quality};
 use eframe::egui;
-use garita_core::{CameraId, Home, Measured, Media, Meter, Moment, Mp4, Problem, Quality};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
@@ -68,7 +68,7 @@ impl View {
         let canvas = Arc::<Mutex<Canvas>>::default();
         let (to, picture, what, rt) = (shared.clone(), canvas.clone(), source.clone(), runtime.clone());
         // A thread apart: decoding is long, and the sound cannot change of thread.
-        let thread = std::thread::Builder::new().name("garita-view".into());
+        let thread = std::thread::Builder::new().name("camgrove-view".into());
         let started = thread.spawn(move || rt.block_on(run(&to, &picture, &home, &what, &window)));
         if started.is_err() {
             lock(&shared.state).undecodable = true;

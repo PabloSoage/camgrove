@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -69,13 +69,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import io.github.pablosoage.garita.Actions
-import io.github.pablosoage.garita.Camera
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.R
-import io.github.pablosoage.garita.Target
-import io.github.pablosoage.garita.request
+import io.github.pablosoage.camgrove.Actions
+import io.github.pablosoage.camgrove.Camera
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.R
+import io.github.pablosoage.camgrove.Target
+import io.github.pablosoage.camgrove.request
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray

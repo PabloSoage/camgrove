@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.update
+package io.github.pablosoage.camgrove.update
 
 /**
  * Which GitHub release, if any, is newer than what is installed.
@@ -7,12 +7,12 @@ package io.github.pablosoage.garita.update
  * and of JSON so it can be tested on the host: [AppUpdate] fetches and parses,
  * this decides.
  *
- * Releases are tagged like `v0.6.1` and carry one APK for every ABI, `garita-android.apk`.
+ * Releases are tagged like `v0.6.1` and carry one APK for every ABI, `camgrove-android.apk`.
  */
 object Releases {
 
     const val OWNER = "PabloSoage"
-    const val REPO = "garita"
+    const val REPO = "camgrove"
     const val RELEASES_PAGE = "https://github.com/$OWNER/$REPO/releases/latest"
     const val LIST_API = "https://api.github.com/repos/$OWNER/$REPO/releases?per_page=30"
     const val LATEST_API = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"

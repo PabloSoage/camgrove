@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -64,7 +64,7 @@ class Talk @RequiresPermission(Manifest.permission.RECORD_AUDIO) constructor(cam
     @Volatile private var going = true
 
     init {
-        thread(name = "garita-talk") {
+        thread(name = "camgrove-talk") {
             val talk = Native.talk(camera)
             val good = talk != 0L && runCatching { record(talk) }.getOrDefault(false)
             Native.hangUp(talk)
@@ -107,7 +107,7 @@ object Gallery {
         val folder = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
         put(MediaStore.MediaColumns.DISPLAY_NAME, name(camera) + if (video) ".mp4" else ".jpg")
         put(MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/jpeg")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Garita")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Camgrove")
         put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
 

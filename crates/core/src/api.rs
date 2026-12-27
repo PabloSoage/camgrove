@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use garita_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
-use garita_baichuan::{Chime, Error, Field, Login, Preset, Quality, Recordings, Turn};
+use camgrove_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
+use camgrove_baichuan::{Chime, Error, Field, Login, Preset, Quality, Recordings, Turn};
 use serde::{Deserialize, Serialize};
 
 /// One camera: the device it is in, and its channel there. It is written `device/channel`.

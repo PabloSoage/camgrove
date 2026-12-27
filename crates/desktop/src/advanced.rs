@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use camgrove_core::{CameraId, Chime, Field, Request};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
-use garita_core::{CameraId, Chime, Field, Request};
 
 use crate::text::{t, word};
 

@@ -1,11 +1,11 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import android.view.Surface
 
 /** What is in Rust (crates/android). What says that it waits must not be called from the thread of the screen. */
 object Native {
     init {
-        System.loadLibrary("garita")
+        System.loadLibrary("camgrove")
     }
 
     /** Null, or what went wrong. */

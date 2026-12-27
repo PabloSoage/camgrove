@@ -1,4 +1,4 @@
-//! The Android app below its screens. Everything is asked in JSON, as [`garita_core::Request`] says, but
+//! The Android app below its screens. Everything is asked in JSON, as [`camgrove_core::Request`] says, but
 //! the video, which goes from the network to the decoder of the phone and from there to the screen
 //! without passing through Kotlin.
 #![cfg(target_os = "android")]
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use garita_core::{CameraId, Home, Moment, Mp4, News, Pairing, Problem, Quality, Request, Response, Store, Talking};
+use camgrove_core::{CameraId, Home, Moment, Mp4, News, Pairing, Problem, Quality, Request, Response, Store, Talking};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
@@ -61,7 +61,7 @@ fn open(runtime: Arc<Runtime>, store: Store) -> Result<App, String> {
 
 /// Starts. Gives an error, or null. Doing it again changes nothing.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_start(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_start(
     mut env: JNIEnv,
     _: JClass,
     folder: JString,
@@ -77,7 +77,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_start(
         let key: [u8; 32] = key.try_into().map_err(|_| "a key of another size")?;
         let mut runtime = tokio::runtime::Builder::new_multi_thread();
         let runtime =
-            runtime.worker_threads(2).thread_name("garita").enable_all().build().map_err(|e| e.to_string())?;
+            runtime.worker_threads(2).thread_name("camgrove").enable_all().build().map_err(|e| e.to_string())?;
         open(Arc::new(runtime), Store::new(folder.join("home"), Some(key)))
     })();
     let problem = match started {
@@ -93,7 +93,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_start(
 
 /// Asks for something and waits: never from the thread of the screen.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_ask(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_ask(
     mut env: JNIEnv,
     _: JClass,
     request: JString,
@@ -109,7 +109,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_ask(
 
 /// Waits for something to happen, for up to half a minute. Null if nothing did.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_news(mut env: JNIEnv, _: JClass) -> jstring {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_news(mut env: JNIEnv, _: JClass) -> jstring {
     let app = lock(&APP).as_ref().map(|a| (a.runtime.clone(), a.news.clone()));
     let Some((runtime, news)) = app else { return std::ptr::null_mut() };
     let next = runtime.block_on(async {
@@ -131,7 +131,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_news(mut env: JNIEnv,
 
 /// Uses the hub of a link, or none. Gives an error, or null.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_useHub(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_useHub(
     mut env: JNIEnv,
     _: JClass,
     link: JString,
@@ -151,7 +151,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_useHub(
 
 /// The address of the hub in use, or null.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_hub(mut env: JNIEnv, _: JClass) -> jstring {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_hub(mut env: JNIEnv, _: JClass) -> jstring {
     let store = lock(&APP).as_ref().map(|a| a.store.clone());
     let link = store.and_then(|s| s.load().ok()?.hub?.parse::<Pairing>().ok());
     give(&mut env, link.map(|l| l.address))
@@ -159,7 +159,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_hub(mut env: JNIEnv, 
 
 /// The squares of a QR, in rows: 1 is dark.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_qr(mut env: JNIEnv, _: JClass, s: JString) -> jbyteArray {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_qr(mut env: JNIEnv, _: JClass, s: JString) -> jbyteArray {
     let code = text(&mut env, &s).and_then(|t| qrcode::QrCode::with_error_correction_level(t, qrcode::EcLevel::L).ok());
     let squares: Option<Vec<u8>> =
         code.map(|c| c.into_colors().into_iter().map(|c| u8::from(c == qrcode::Color::Dark)).collect());
@@ -168,7 +168,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_qr(mut env: JNIEnv, _
 
 /// The network is another: looks at once whether everything is still there.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_retry(_: JNIEnv, _: JClass) {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_retry(_: JNIEnv, _: JClass) {
     if let Some((_, home)) = home() {
         home.retry();
     }
@@ -194,7 +194,7 @@ fn file(fd: jint) -> Option<File> {
 /// Opens a view, of now or of a recording. Without a surface there is only sound. Gives what the others
 /// need, or 0.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_open(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_open(
     mut env: JNIEnv,
     _: JClass,
     camera: JString,
@@ -229,7 +229,7 @@ unsafe fn player<'a>(view: jlong) -> Option<&'a Player> {
 
 /// What a live view is doing, as JSON.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_state(mut env: JNIEnv, _: JClass, view: jlong) -> jstring {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_state(mut env: JNIEnv, _: JClass, view: jlong) -> jstring {
     // SAFETY: `Live` in Kotlin does not use a view after closing it.
     let state = unsafe { player(view) }.and_then(|p| json(&p.state()));
     give(&mut env, state)
@@ -237,7 +237,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_state(mut env: JNIEnv
 
 /// With sound or without.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_sound(_: JNIEnv, _: JClass, view: jlong, on: jboolean) {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_sound(_: JNIEnv, _: JClass, view: jlong, on: jboolean) {
     // SAFETY: as above.
     if let Some(p) = unsafe { player(view) } {
         p.sound(on != 0);
@@ -246,7 +246,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_sound(_: JNIEnv, _: J
 
 /// Stops a recording for a moment, or goes on.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_pause(_: JNIEnv, _: JClass, view: jlong, on: jboolean) {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_pause(_: JNIEnv, _: JClass, view: jlong, on: jboolean) {
     // SAFETY: as above.
     if let Some(p) = unsafe { player(view) } {
         p.pause(on != 0);
@@ -255,7 +255,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_pause(_: JNIEnv, _: J
 
 /// How fast a recording goes, per cent.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_speed(_: JNIEnv, _: JClass, view: jlong, percent: jint) {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_speed(_: JNIEnv, _: JClass, view: jlong, percent: jint) {
     // SAFETY: as above.
     if let Some(p) = unsafe { player(view) } {
         p.speed(percent.max(0) as u32);
@@ -264,7 +264,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_speed(_: JNIEnv, _: J
 
 /// Saves what is seen in a file, or stops with -1. False if it could not be written.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_save(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_save(
     _: JNIEnv,
     _: JClass,
     view: jlong,
@@ -277,7 +277,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_save(
 
 /// Saves a recording as MP4, as fast as the camera gives it, and waits until it ends. Gives an error, or null.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_clip(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_clip(
     mut env: JNIEnv,
     _: JClass,
     camera: JString,
@@ -305,7 +305,11 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_clip(
 
 /// Talks through a camera. Gives what the others need, or 0.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_talk(mut env: JNIEnv, _: JClass, camera: JString) -> jlong {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_talk(
+    mut env: JNIEnv,
+    _: JClass,
+    camera: JString,
+) -> jlong {
     let camera = text(&mut env, &camera).and_then(|c| c.parse::<CameraId>().ok());
     let (Some(camera), Some((runtime, home))) = (camera, home()) else { return 0 };
     runtime.block_on(home.talk(&camera)).map_or(0, |t| Box::into_raw(Box::new(t)) as jlong)
@@ -313,14 +317,14 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_talk(mut env: JNIEnv,
 
 /// Samples per second that a conversation takes.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_talkRate(_: JNIEnv, _: JClass, talk: jlong) -> jint {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_talkRate(_: JNIEnv, _: JClass, talk: jlong) -> jint {
     // SAFETY: it comes from `talk` and `Talk` in Kotlin does not use it after `hangUp`.
     unsafe { (talk as *const Talking).as_ref() }.map_or(0, |t| t.rate as jint)
 }
 
 /// Says something. False if there is nobody any more.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_say(
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_say(
     env: JNIEnv,
     _: JClass,
     talk: jlong,
@@ -336,7 +340,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_say(
 
 /// Ends a conversation.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_hangUp(_: JNIEnv, _: JClass, talk: jlong) {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_hangUp(_: JNIEnv, _: JClass, talk: jlong) {
     if talk != 0 {
         // SAFETY: it comes from `talk` and ends only once.
         drop(unsafe { Box::from_raw(talk as *mut Talking) });
@@ -345,7 +349,7 @@ extern "system" fn Java_io_github_pablosoage_garita_Native_hangUp(_: JNIEnv, _: 
 
 /// Closes a view. When it comes back the surface is not used any more.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_pablosoage_garita_Native_close(_: JNIEnv, _: JClass, view: jlong) {
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_close(_: JNIEnv, _: JClass, view: jlong) {
     if view != 0 {
         // SAFETY: it comes from `open` and is closed only once.
         drop(unsafe { Box::from_raw(view as *mut Player) });

@@ -1,4 +1,4 @@
-//! What every garita program shares: the cameras of a home and what is asked of them, done either from
+//! What every camgrove program shares: the cameras of a home and what is asked of them, done either from
 //! here ([`Fleet`]) or by a hub that is always on ([`Remote`]).
 
 mod api;
@@ -14,13 +14,13 @@ mod tls;
 mod wire;
 
 pub use api::*;
-pub use discover::discover;
-pub use fleet::Fleet;
-pub use garita_baichuan as baichuan;
-pub use garita_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
-pub use garita_baichuan::{
+pub use camgrove_baichuan as baichuan;
+pub use camgrove_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
+pub use camgrove_baichuan::{
     Chime, Field, Login, Media, Moment, Preset, Quality, Recordings, Turn, VideoCodec, decode_adpcm,
 };
+pub use discover::discover;
+pub use fleet::Fleet;
 pub use hub::{Hub, Pairing};
 pub use meter::{Measured, Meter};
 pub use mp4::Mp4;

@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
@@ -37,11 +37,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import io.github.pablosoage.garita.Alert
-import io.github.pablosoage.garita.Alerts
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.R
+import io.github.pablosoage.camgrove.Alert
+import io.github.pablosoage.camgrove.Alerts
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.R
 
 /** What the cameras saw, with its photo. */
 @Composable

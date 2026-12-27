@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -36,7 +36,7 @@ import kotlin.concurrent.thread
 
 /** The cameras, for the screens: what was known the last time is there at once, and what is new comes later. */
 object Home {
-    private const val TAG = "garita"
+    private const val TAG = "camgrove"
     private lateinit var app: Context
     lateinit var prefs: SharedPreferences
         private set
@@ -77,7 +77,7 @@ object Home {
 
     fun start(context: Context) {
         app = context.applicationContext
-        prefs = app.getSharedPreferences("garita", Context.MODE_PRIVATE)
+        prefs = app.getSharedPreferences("camgrove", Context.MODE_PRIVATE)
         prefs.getString("home", null)?.let { quietly { info = Info.parse(JSONObject(it)) } }
         known = info.cameras.isNotEmpty()
         scope.launch {
@@ -89,7 +89,7 @@ object Home {
             launch { rememberedPhotos() }
             refresh()
         }
-        thread(name = "garita-news", isDaemon = true) {
+        thread(name = "camgrove-news", isDaemon = true) {
             // Until it starts there is no news to wait for.
             while (!started.isCompleted) Thread.sleep(50)
             while (true) Native.news()?.let { quietly { heard(Answer.parse(it)) } }
@@ -233,11 +233,11 @@ object Home {
 
     private fun key(): ByteArray {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val wrap = store.getKey("garita", null) as? SecretKey
+        val wrap = store.getKey("camgrove", null) as? SecretKey
             ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
                 val use = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
                 init(
-                    KeyGenParameterSpec.Builder("garita", use)
+                    KeyGenParameterSpec.Builder("camgrove", use)
                         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                         .setKeySize(256)
@@ -265,6 +265,6 @@ inline fun quietly(what: () -> Unit) {
     try {
         what()
     } catch (e: Exception) {
-        android.util.Log.d("garita", "It did not matter", e)
+        android.util.Log.d("camgrove", "It did not matter", e)
     }
 }

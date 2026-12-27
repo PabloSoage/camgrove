@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita
+package io.github.pablosoage.camgrove
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -37,8 +37,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.pablosoage.garita.ui.Theme
-import io.github.pablosoage.garita.ui.sayProblems
+import io.github.pablosoage.camgrove.ui.Theme
+import io.github.pablosoage.camgrove.ui.sayProblems
 import kotlinx.coroutines.launch
 
 /** A camera calls: its photo fills the screen, also over the lock, and there are three big buttons. */

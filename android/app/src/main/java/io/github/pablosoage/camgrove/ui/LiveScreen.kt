@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -97,18 +97,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import io.github.pablosoage.garita.Actions
-import io.github.pablosoage.garita.Gallery
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Listening
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.Playing
-import io.github.pablosoage.garita.R
-import io.github.pablosoage.garita.Talk
-import io.github.pablosoage.garita.Target
-import io.github.pablosoage.garita.View
-import io.github.pablosoage.garita.objects
-import io.github.pablosoage.garita.request
+import io.github.pablosoage.camgrove.Actions
+import io.github.pablosoage.camgrove.Gallery
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Listening
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.Playing
+import io.github.pablosoage.camgrove.R
+import io.github.pablosoage.camgrove.Talk
+import io.github.pablosoage.camgrove.Target
+import io.github.pablosoage.camgrove.View
+import io.github.pablosoage.camgrove.objects
+import io.github.pablosoage.camgrove.request
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

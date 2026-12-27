@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import android.content.Context
 import android.widget.Toast
@@ -42,9 +42,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.R
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.R
 
 private val Light = lightColorScheme(
     primary = Color(0xff155e63), onPrimary = Color.White, primaryContainer = Color(0xffcfe9ea),

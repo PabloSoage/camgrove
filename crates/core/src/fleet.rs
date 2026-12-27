@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use garita_baichuan::settings::Switch;
-use garita_baichuan::{Camera, Event, Login, Media, Moment, Quality};
+use camgrove_baichuan::settings::Switch;
+use camgrove_baichuan::{Camera, Event, Login, Media, Moment, Quality};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -754,7 +754,7 @@ async fn look_after(fleet: Weak<Inner>, id: String, login: Login, state: watch::
 
 #[cfg(all(test, feature = "mock"))]
 mod battery {
-    use garita_baichuan::mock::{Mock, Model};
+    use camgrove_baichuan::mock::{Mock, Model};
 
     use super::*;
 

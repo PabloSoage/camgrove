@@ -1,6 +1,6 @@
-package io.github.pablosoage.garita.update
+package io.github.pablosoage.camgrove.update
 
-import io.github.pablosoage.garita.quietly
+import io.github.pablosoage.camgrove.quietly
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -264,8 +264,8 @@ object AppUpdate {
     }
 
     private const val UPDATES_DIR = "updates"
-    private const val APK = "garita.apk"
+    private const val APK = "camgrove.apk"
     private const val MAX_APK = 512L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
-    private const val USER_AGENT = "garita-updater"
+    private const val USER_AGENT = "camgrove-updater"
 }

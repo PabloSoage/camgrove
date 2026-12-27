@@ -30,15 +30,15 @@ jobs:
           git -C $env:VCPKG_INSTALLATION_ROOT fetch -q --depth=1 origin $baseline
           git -C $env:VCPKG_INSTALLATION_ROOT checkout -q FETCH_HEAD
       - run: scripts\build-windows.ps1 --locked
-      - run: cargo build -p garita --release --locked
+      - run: cargo build -p camgrove --release --locked
       - run: |
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item target\release\garita.exe, target\release\garita-desktop.exe, LICENSE, THIRD_PARTY.md out
-          Compress-Archive out\* "garita-$env:GITHUB_REF_NAME-windows-x64.zip"
+          Copy-Item target\release\camgrove.exe, target\release\camgrove-desktop.exe, LICENSE, THIRD_PARTY.md out
+          Compress-Archive out\* "camgrove-$env:GITHUB_REF_NAME-windows-x64.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
-          path: garita-*.zip
+          path: camgrove-*.zip
 
   linux:
     # The oldest one, so that it runs in the others too.
@@ -49,12 +49,12 @@ jobs:
         with:
           toolchain: stable
       # Only the hub: the desktop program needs the FFmpeg of each system, and is built there.
-      - run: cargo build -p garita --release --locked
-      - run: tar czf "garita-$GITHUB_REF_NAME-linux-x64.tar.gz" LICENSE THIRD_PARTY.md -C target/release garita
+      - run: cargo build -p camgrove --release --locked
+      - run: tar czf "camgrove-$GITHUB_REF_NAME-linux-x64.tar.gz" LICENSE THIRD_PARTY.md -C target/release camgrove
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux
-          path: garita-*.tar.gz
+          path: camgrove-*.tar.gz
 
   draft:
     needs: [windows, linux]
@@ -66,7 +66,7 @@ jobs:
         with:
           merge-multiple: true
       - run: |
-          sha256sum garita-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes garita-* SHA256SUMS
+          sha256sum camgrove-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes camgrove-* SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}

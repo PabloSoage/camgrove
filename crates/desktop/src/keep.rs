@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use garita_core::Store;
+use camgrove_core::Store;
 
 /// The store of the user, encrypted with a key that in Windows only the user can open. In others the files
 /// are only for the user.
@@ -14,7 +14,7 @@ pub fn store() -> std::io::Result<Store> {
 
 fn folder() -> PathBuf {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(folder) = var("GARITA_FOLDER") {
+    if let Some(folder) = var("CAMGROVE_FOLDER") {
         return folder;
     }
     let base = if cfg!(windows) {
@@ -22,7 +22,7 @@ fn folder() -> PathBuf {
     } else {
         var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
     };
-    base.unwrap_or_default().join("garita")
+    base.unwrap_or_default().join("camgrove")
 }
 
 #[cfg(not(windows))]

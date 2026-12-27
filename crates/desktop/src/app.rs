@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Color32, Layout, RichText, Ui, Vec2};
-use garita_core::{
+use camgrove_core::{
     Action, Alert, CameraId, Encoding, Encodings, Health, Home, HomeInfo, Kind, Login, Maintenance, Moment, News,
     Pairing, Problem, Quality, Recordings, Request, Response, Setting, Store, Target, Turn,
 };
+use eframe::egui::{self, Align, Color32, Layout, RichText, Ui, Vec2};
 use tokio::runtime::Runtime;
 
 use crate::advanced::{self, Extras};
@@ -44,7 +44,7 @@ struct About {
     encodings: Option<Encodings>,
     qualities: [Vec<Encoding>; 2],
     health: Option<Health>,
-    presets: Vec<garita_core::Preset>,
+    presets: Vec<camgrove_core::Preset>,
     replies: Vec<(u32, String)>,
     extras: Extras,
     looking: bool,
@@ -162,7 +162,7 @@ fn time(m: Moment) -> String {
 /// Where photos and videos are left.
 fn file(name: &str, kind: &str) -> PathBuf {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-    let folder = PathBuf::from(home).join(if kind == "mp4" { "Videos" } else { "Pictures" }).join("Garita");
+    let folder = PathBuf::from(home).join(if kind == "mp4" { "Videos" } else { "Pictures" }).join("Camgrove");
     let _ = std::fs::create_dir_all(&folder);
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
     folder.join(format!("{clean} {}.{kind}", jiff::Zoned::now().strftime("%Y-%m-%d %H.%M.%S")))
@@ -880,7 +880,7 @@ impl App {
             let saved: Result<(), String> = async {
                 let mut pieces = home.play(&id, when, Quality::Main).await.map_err(problem_text)?;
                 let file = std::fs::File::create(&to).map_err(|e| e.to_string())?;
-                let mut clip = garita_core::Mp4::new(std::io::BufWriter::new(file));
+                let mut clip = camgrove_core::Mp4::new(std::io::BufWriter::new(file));
                 while let Some(piece) = pieces.recv().await {
                     clip.push(&piece).map_err(|e| e.to_string())?;
                 }

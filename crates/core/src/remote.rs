@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use garita_baichuan::{Media, Moment, Quality};
+use camgrove_baichuan::{Media, Moment, Quality};
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -159,7 +159,7 @@ impl Remote {
 
 impl Inner {
     async fn enter(&self, want: Want) -> Result<TlsStream<TcpStream>, Problem> {
-        let name = ServerName::try_from("garita").map_err(|_| Problem::Unreachable)?;
+        let name = ServerName::try_from("camgrove").map_err(|_| Problem::Unreachable)?;
         let entering = async {
             let stream = TcpStream::connect(&self.pairing.address).await.map_err(|_| Problem::Unreachable)?;
             let _ = stream.set_nodelay(true);

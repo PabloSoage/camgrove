@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
-use garita_baichuan::Login;
+use camgrove_baichuan::Login;
 use serde::{Deserialize, Serialize};
 
 use crate::{Action, Alert, CameraId, Guard, Step};
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn encrypted_and_not() {
-        let folder = std::env::temp_dir().join(format!("garita-store-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("camgrove-store-{}", std::process::id()));
         for key in [None, Some([7; 32])] {
             let store = Store::new(folder.join("a/config"), key);
             assert!(store.load().unwrap().devices.is_empty());

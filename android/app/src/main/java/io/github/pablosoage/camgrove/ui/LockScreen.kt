@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import io.github.pablosoage.garita.Lock
-import io.github.pablosoage.garita.R
+import io.github.pablosoage.camgrove.Lock
+import io.github.pablosoage.camgrove.R
 
 /** What is seen until the owner opens the app. It asks by itself; the button is to ask again. */
 @Composable

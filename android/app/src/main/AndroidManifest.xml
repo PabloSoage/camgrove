@@ -28,7 +28,7 @@
         android:localeConfig="@xml/locales"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
-        android:theme="@style/Theme.Garita">
+        android:theme="@style/Theme.Camgrove">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -44,7 +44,7 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="garita"/>
+                <data android:scheme="camgrove"/>
             </intent-filter>
         </activity>
         <activity

@@ -1,4 +1,4 @@
-package io.github.pablosoage.garita.ui
+package io.github.pablosoage.camgrove.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,16 +57,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import io.github.pablosoage.garita.Gallery
-import io.github.pablosoage.garita.Home
-import io.github.pablosoage.garita.Names
-import io.github.pablosoage.garita.Native
-import io.github.pablosoage.garita.Playing
-import io.github.pablosoage.garita.R
-import io.github.pablosoage.garita.Seen
-import io.github.pablosoage.garita.View
-import io.github.pablosoage.garita.request
-import io.github.pablosoage.garita.strings
+import io.github.pablosoage.camgrove.Gallery
+import io.github.pablosoage.camgrove.Home
+import io.github.pablosoage.camgrove.Names
+import io.github.pablosoage.camgrove.Native
+import io.github.pablosoage.camgrove.Playing
+import io.github.pablosoage.camgrove.R
+import io.github.pablosoage.camgrove.Seen
+import io.github.pablosoage.camgrove.View
+import io.github.pablosoage.camgrove.request
+import io.github.pablosoage.camgrove.strings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
