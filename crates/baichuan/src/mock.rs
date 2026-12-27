@@ -1,7 +1,7 @@
 //! A camera that is not one: enough of it to test and to try the app. It gives a video of its own if it
 //! has none to give, which has the shape of a video but cannot be decoded.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -95,7 +95,19 @@ struct State {
     asked: Mutex<Vec<(u32, String)>>,
     /// What was said through the loudspeaker.
     heard: Mutex<Vec<i16>>,
-    events: broadcast::Sender<String>,
+    /// The channels whose cameras are not connected.
+    away: Mutex<BTreeSet<u8>>,
+    /// The messages that it says by itself, with their numbers.
+    events: broadcast::Sender<(u32, String)>,
+}
+
+impl State {
+    /// As it was called the last time.
+    fn name(&self) -> String {
+        let settings = self.settings.lock().unwrap();
+        let named = settings.iter().find(|((get, _), _)| *get == cmd::TIME).and_then(|(_, d)| Element::parse(d).ok());
+        named.and_then(|d| Some(d.get("deviceName")?.to_owned())).unwrap_or_else(|| self.model.name.clone())
+    }
 }
 
 impl Drop for Mock {
@@ -117,6 +129,7 @@ impl Mock {
             settings: Mutex::default(),
             asked: Mutex::default(),
             heard: Mutex::default(),
+            away: Mutex::default(),
             events: broadcast::channel(16).0,
         });
         let shared = state.clone();
@@ -158,7 +171,21 @@ impl Mock {
             "<AlarmEvent version=\"1.1\">\n<channelId>{channel}</channelId>\n<status>{status}</status>\n\
              <AItype>{ai}</AItype>\n</AlarmEvent>"
         );
-        let _ = self.state.events.send(xml::body("AlarmEventList", &inside));
+        let _ = self.state.events.send((cmd::ALARM, xml::body("AlarmEventList", &inside)));
+    }
+
+    /// Connects the camera of a channel to its recorder, or unplugs it.
+    pub fn plug(&self, channel: u8, there: bool) {
+        let mut away = self.state.away.lock().unwrap();
+        let state = if there {
+            away.remove(&channel);
+            "connect"
+        } else {
+            away.insert(channel);
+            "disconnect"
+        };
+        let inside = format!("<ChannelInfo><channelId>{channel}</channelId><state>{state}</state></ChannelInfo>");
+        let _ = self.state.events.send((cmd::CHANNELS, xml::body("ChannelInfoList", &inside)));
     }
 
     /// The messages that changed something: their numbers and what they said.
@@ -244,9 +271,26 @@ impl State {
             return Some(now.clone());
         }
         let on_off = |name| xml::body(name, &format!("<channelId>{channel}</channelId>\n<enable>0</enable>"));
+        let recorder = self.model.channels > 1;
+        // As a real recorder says them.
+        let task = |name: &str, first: &str| {
+            let item = |kind: &str| {
+                let hours = if kind == "people" { "1" } else { "0" }.repeat(7 * 24);
+                format!("<item><type>{kind}</type><valueTable>{hours}</valueTable></item>")
+            };
+            let all: String = ["MD", first, "people", "vehicle", "dog_cat"].into_iter().map(item).collect();
+            let all = all.replace(&item(""), "");
+            let inside =
+                format!("<channelId>{channel}</channelId><enable>0</enable><typeScheduleList>{all}</typeScheduleList>");
+            xml::body(name, &inside)
+        };
         let ((w, h), fps) = (self.model.size, self.model.fps);
         let codec = u8::from(self.model.codec == VideoCodec::H265);
         Some(match get {
+            cmd::EMAIL if recorder => task("EmailTask", ""),
+            cmd::PUSH if recorder => task("PushTask", ""),
+            cmd::SIREN_ON_ALARM if recorder => task("AudioTask", ""),
+            cmd::RECORDING if recorder => task("Record", "Normal"),
             cmd::EMAIL => {
                 let always = "1".repeat(7 * 24);
                 xml::body(
@@ -301,7 +345,7 @@ impl State {
                 "VersionInfo",
                 &format!(
                     "<name>{}</name>\n<type>RLC-MOCK</type>\n<firmwareVersion>v3.1.0.1</firmwareVersion>",
-                    self.model.name
+                    self.name()
                 ),
             ),
             cmd::ENCODING => xml::body(
@@ -323,6 +367,16 @@ impl State {
             .replace("</body>", "<InputAdvanceCfg><DayNight><mode>auto</mode></DayNight></InputAdvanceCfg></body>"),
             208 => xml::body("LedState", "<channelId>0</channelId><state>auto</state><lightState>open</lightState>"),
             264 => xml::body("AudioCfg", "<channelId>0</channelId><volume>80</volume>"),
+            46 if recorder => xml::body(
+                "MD",
+                &format!(
+                    "<channelId>{channel}</channelId><enable>1</enable><scope><columns>141</columns><rows>78</rows>\
+                     <valueTable>{ALL}</valueTable></scope><sensitivityInfoList><sensitivityInfo><id>0</id>\
+                     <sensitivity>10</sensitivity></sensitivityInfo></sensitivityInfoList>\
+                     <sensInfoNew><sensitivityDefault>10</sensitivityDefault><sensInfoList/></sensInfoNew>",
+                    ALL = everything()
+                ),
+            ),
             46 => xml::body(
                 "MD",
                 &format!(
@@ -331,10 +385,19 @@ impl State {
                     "1".repeat(80 * 45)
                 ),
             ),
-            342 => xml::body(
-                "AiDetectCfg",
-                "<chn>0</chn><type>people</type><sensitivity>60</sensitivity><stayTime>0</stayTime>",
-            ),
+            _ if get % KIND == 342 => {
+                let kind = KINDS.get((get / KIND) as usize)?;
+                xml::body(
+                    "AiDetectCfg",
+                    &format!(
+                        "<chn>{channel}</chn><type>{kind}</type><sensitivity>60</sensitivity><stayTime>0</stayTime>\
+                         <minTargetHeight>0</minTargetHeight><minTargetWidth>0</minTargetWidth>\
+                         <maxTargetHeight>0</maxTargetHeight><maxTargetWidth>0</maxTargetWidth>\
+                         <width>141</width><height>78</height><area>{}</area>",
+                        everything()
+                    ),
+                )
+            }
             cmd::STREAMS => xml::body(
                 "StreamInfoList",
                 &format!(
@@ -379,14 +442,18 @@ impl State {
             cmd::WIFI_SIGNAL => xml::body("WifiSignal", "<signal>4</signal>"),
             cmd::DISKS => xml::body(
                 "HddInfoList",
-                "<HddInfo><capacity>119</capacity><capacityM>200</capacityM><remainSize>40</remainSize>\
+                "<HddInfo><number>0</number><format>1</format><mount>1</mount><capacity>119</capacity><capacityM>200</capacityM><remainSize>40</remainSize>\
                  <remainSizeM>100</remainSizeM></HddInfo>",
             ),
             cmd::NEW_FIRMWARE => xml::body("firmware", "<hasNewFirmware>0</hasNewFirmware>"),
             cmd::TIME => xml::body(
                 "SystemGeneral",
-                "<timeZone>-3600</timeZone><osdFormat>DMY</osdFormat><timeFormat>0</timeFormat><year>2020</year>\
-                 <month>1</month><day>1</day><hour>0</hour><minute>0</minute><second>0</second>",
+                &format!(
+                    "<timeZone>-3600</timeZone><osdFormat>DMY</osdFormat><timeFormat>0</timeFormat><year>2020</year>\
+                 <month>1</month><day>1</day><hour>0</hour><minute>0</minute><second>0</second>\
+                 <deviceName>{}</deviceName>",
+                    self.model.name
+                ),
             ),
             cmd::REPLIES => xml::body(
                 "audioFileInfoList",
@@ -395,6 +462,22 @@ impl State {
             _ => return None,
         })
     }
+}
+
+/// What the simulated one tells apart. Each has a document of its own under the same number, which is kept with this
+/// many more for each.
+const KINDS: [&str; 3] = ["people", "vehicle", "dog_cat"];
+const KIND: u32 = 10_000;
+
+/// The number of the document of a kind of thing, or one that is not there.
+fn of_kind(body: &str) -> u32 {
+    let kind = KINDS.iter().position(|k| body.contains(&format!("<type>{k}</type>")));
+    342 + KIND * kind.unwrap_or(KINDS.len()) as u32
+}
+
+/// A zone with all its squares, 141 by 78, as cameras write it.
+fn everything() -> String {
+    format!("{}A==", "/".repeat(1833))
 }
 
 fn packet(cmd: u32, id: u32, status: u16, extension: &[u8], body: &[u8]) -> Vec<u8> {
@@ -554,7 +637,7 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
     let (mut read, mut write) = tokio::io::split(stream);
     let (to, mut out) = mpsc::channel::<Vec<u8>>(64);
     let mut lives: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
-    let mut events = None::<broadcast::Receiver<String>>;
+    let mut events = None::<broadcast::Receiver<(u32, String)>>;
     let mut entered = false;
     let mut search = false;
     loop {
@@ -598,7 +681,11 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                     let mut all = packet(cmd, id, 200, &[], &sealed(&xml::body("DeviceInfo", &info)));
                     if n > 1 {
                         let told = (0..n).map(|c| {
-                            let there = if c < n - state.model.vacant { "connect" } else { "none" };
+                            let there = match c {
+                                _ if c >= n - state.model.vacant => "none",
+                                _ if state.away.lock().unwrap().contains(&c) => "disconnect",
+                                _ => "connect",
+                            };
                             format!("<ChannelInfo><channelId>{c}</channelId><state>{there}</state></ChannelInfo>")
                         });
                         let told = xml::body("ChannelInfoList", &told.collect::<String>());
@@ -661,9 +748,9 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                         cmd::SET_PUSH => Some(cmd::PUSH),
                         cmd::SET_SIREN_ON_ALARM => Some(cmd::SIREN_ON_ALARM),
                         cmd::SET_RECORDING => Some(cmd::RECORDING),
-                        25 | 45 | 47 | 209 | 265 | 309 | 311 | 315 | 317 | 343 => {
-                            Some(cmd ^ if cmd == 25 { 3 } else { 1 })
-                        }
+                        25 | 45 | 47 | 209 | 265 | 309 | 311 | 315 | 317 => Some(cmd ^ if cmd == 25 { 3 } else { 1 }),
+                        343 => Some(of_kind(&body)),
+                        cmd::FORMAT | cmd::TRY_EMAIL => None,
                         cmd::SET_ENCODING => Some(cmd::ENCODING),
                         cmd::SET_TIME => Some(cmd::TIME),
                         cmd::SIREN | cmd::SPOTLIGHT | cmd::PTZ | cmd::PTZ_PRESET | cmd::SET_ZOOM => None,
@@ -702,10 +789,11 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                             DOCUMENTS.iter().find(|d| d.set == Some(cmd)).map(|d| d.get)
                         }
                         _ => {
-                            let (status, body) = match state.setting(cmd, channel) {
-                                Some(s) => (200, sealed(&s)),
-                                None => (405, Vec::new()),
-                            };
+                            let (status, body) =
+                                match state.setting(if cmd == 342 { of_kind(&body) } else { cmd }, channel) {
+                                    Some(s) => (200, sealed(&s)),
+                                    None => (405, Vec::new()),
+                                };
                             write.write_all(&packet(cmd, id, status, &[], &body)).await?;
                             continue;
                         }
@@ -731,7 +819,7 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                 return Ok(());
             },
             Some(data) = out.recv() => write.write_all(&data).await?,
-            Some(e) = event => write.write_all(&packet(cmd::ALARM, 0, 200, &[], &sealed(&e))).await?,
+            Some((n, e)) = event => write.write_all(&packet(n, 0, 200, &[], &sealed(&e))).await?,
         }
     }
 }

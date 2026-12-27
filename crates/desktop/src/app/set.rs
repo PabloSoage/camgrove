@@ -1,9 +1,7 @@
 //! Where things are set: entering a device, those of the program, and those of a camera.
 
-use camgrove_core::{
-    Action, CameraId, Encoding, Home, Kind, Maintenance, Pairing, Quality, Request, Response, Setting, Target,
-};
-use eframe::egui::{self, Align, Button, Layout, RichText, Ui, Vec2};
+use camgrove_core::{Action, CameraId, Encoding, Home, Kind, Pairing, Quality, Request, Response, Setting, Target};
+use eframe::egui::{self, Button, RichText, Ui, Vec2};
 
 use super::{App, Newer, Page, action_text, problem_text};
 use crate::advanced;
@@ -254,8 +252,9 @@ impl App {
             if self.about.settings.is_none() {
                 ui.vertical_centered(|ui| ui.spinner());
             }
-            let settings = self.about.settings.iter_mut().flatten().collect::<Vec<_>>();
-            for section in settings.into_iter().collect::<Vec<_>>().chunk_by_mut(|a, b| a.section == b.section) {
+            // Those of the detectors have a page of their own.
+            let settings = self.about.settings.iter_mut().flatten().filter(|s| s.section != "detector");
+            for section in settings.collect::<Vec<_>>().chunk_by_mut(|a, b| a.section == b.section) {
                 card(ui, |ui| {
                     ui.heading(word("section", &section[0].section));
                     for s in section {
@@ -267,39 +266,45 @@ impl App {
             }
             advanced::extras(ui, id, &mut self.about.extras, &mut more);
             card(ui, |ui| advanced::documents(ui, id, &mut self.about.extras, &mut more));
-            advanced::users(ui, id, &mut self.about.extras, &mut more);
-            card(ui, |ui| self.device(ui, id, &mut orders));
+            let Some(device) = self.info.devices.iter().find(|d| d.id == id.device).cloned() else { return };
+            if device.recorder {
+                card(ui, |ui| {
+                    if row(ui, &with("belongs", &[&device.name]), "", |ui| ui.button(t("manage")).clicked()) {
+                        self.go(Page::Device(device.id.clone()));
+                    }
+                });
+            } else {
+                self.machine(ui, &device, id, &mut orders, &mut more);
+            }
         });
+        self.send(id, orders, more);
+    }
+
+    /// Does what was asked for in a page.
+    pub(super) fn send(&mut self, id: &CameraId, mut orders: Vec<Request>, mut more: advanced::Orders) {
         orders.append(&mut more.requests);
         for request in orders {
             if let Request::ChangeUser(..) = request {
-                let c = id.clone();
-                self.ask(request, move |app, r| {
+                let device = id.device.clone();
+                self.fetch(request, move |app, r| {
                     app.heard(&r);
-                    app.look_users(&c);
+                    app.look_users(&device);
                 });
             } else {
                 self.order(request);
             }
         }
-        let still = |app: &Self, c: &CameraId| matches!(&app.page, Page::Camera(x) if x == c);
         // Only once.
         if more.look && !std::mem::replace(&mut self.about.looking, true) {
-            let c = id.clone();
-            self.ask(Request::Documents(id.clone()), move |app, r| {
+            self.fetch(Request::Documents(id.clone()), |app, r| {
                 app.heard(&r);
-                if still(app, &c) {
-                    app.about.extras.documents = Some(if let Response::Names(n) = r { n } else { Vec::new() });
-                }
+                app.about.extras.documents = Some(if let Response::Names(n) = r { n } else { Vec::new() });
             });
         }
         if let Some(name) = more.open {
-            let c = id.clone();
-            self.ask(Request::Document(id.clone(), name.trim_end_matches('*').to_owned()), move |app, r| {
+            self.fetch(Request::Document(id.clone(), name.trim_end_matches('*').to_owned()), move |app, r| {
                 app.heard(&r);
-                if let Response::Fields(fields) = r
-                    && still(app, &c)
-                {
+                if let Response::Fields(fields) = r {
                     app.about.extras.before.clone_from(&fields);
                     app.about.extras.open = Some((name, fields));
                 }
@@ -336,52 +341,6 @@ impl App {
                 })
             });
         }
-    }
-
-    fn device(&self, ui: &mut Ui, id: &CameraId, orders: &mut Vec<Request>) {
-        let device = self.info.devices.iter().find(|d| d.id == id.device);
-        ui.heading(device.map_or("", |d| &d.model));
-        let mut lines = Vec::new();
-        if let Some(d) = device {
-            lines.extend([("firmware", d.firmware.clone()), ("address", d.host.clone())]);
-        }
-        if let Some(h) = &self.about.health {
-            lines.extend(h.battery.map(|b| ("battery", format!("{b} %"))));
-            lines.extend(h.wifi.map(|w| ("wifi", w.to_string())));
-            lines.extend(h.disk.map(|(all, free)| ("disk", format!("{} / {} GB", free / 1000, all / 1000))));
-        }
-        for (name, value) in lines {
-            row(ui, t(name), "", |ui| ui.label(RichText::new(value).color(look(ui).weak)));
-        }
-        if let Some(d) = device {
-            let mut anywhere = d.anywhere;
-            // Its only address may be its number: there is nothing to go back to.
-            ui.add_enabled_ui(!camgrove_core::is_uid(&d.host), |ui| {
-                if switch(ui, &mut anywhere, t("anywhere"), "") {
-                    orders.push(Request::Anywhere(id.device.clone(), anywhere));
-                }
-            });
-            hint(ui, t("anywhere_detail"));
-        }
-        ui.add_space(6.0);
-        ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
-            if ui.button(t("set_clock")).clicked() {
-                orders.push(Request::Maintain(id.device.clone(), Maintenance::SetClock));
-            }
-            // These are asked twice, by being inside of a menu.
-            for (text, request) in [
-                ("reboot", Request::Maintain(id.device.clone(), Maintenance::Reboot)),
-                ("update_camera", Request::Maintain(id.device.clone(), Maintenance::Update)),
-                ("remove_camera", Request::RemoveDevice(id.device.clone())),
-            ] {
-                ui.menu_button(t(text), |ui| {
-                    if ui.add(theme::danger(ui, t(text), true)).clicked() {
-                        orders.push(request);
-                        ui.close();
-                    }
-                });
-            }
-        });
     }
 }
 

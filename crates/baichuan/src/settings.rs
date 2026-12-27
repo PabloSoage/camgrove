@@ -186,7 +186,7 @@ pub enum Kind {
 pub struct Setting {
     /// Its name. What it means is for the apps to say, in their language.
     pub id: String,
-    /// With which others it goes.
+    /// With which others it goes. Those of a `detector` are also in [`Camera::detectors`], with all the rest of it.
     pub section: String,
     /// What can be put in it.
     pub kind: Kind,
@@ -200,6 +200,8 @@ enum Allowed {
     /// On and off are said with these words.
     Words(&'static str, &'static str),
     Range(i32, i32),
+    /// From one to another, but the camera counts them backwards.
+    Backwards(i32, i32),
     Choice(&'static [&'static str]),
     Text,
 }
@@ -224,7 +226,7 @@ macro_rules! known {
     };
 }
 
-use Allowed::{Choice, OnOff, Range, Text, Words};
+use Allowed::{Backwards, Choice, OnOff, Range, Text, Words};
 
 const KNOWN: &[Known] = known! {
     "image" {
@@ -263,8 +265,10 @@ const KNOWN: &[Known] = known! {
         "bell_loudspeaker": 264, 265, "visitorLoudspeaker", OnOff;
         "warning_before_siren": 264, 265, "preAlarm", OnOff;
     }
+    "detector" {
+        "motion_sensitivity": 46, 47, "sensInfoNew/sensitivityDefault", Backwards(1, 50);
+    }
     "detection" {
-        "motion_sensitivity": 46, 47, "sensInfoNew/sensitivityDefault", Range(1, 50);
         "infrared_sensor": 212, 213, "enable", OnOff;
         "infrared_sensor_sensitivity": 212, 213, "sensiValue", Range(1, 100);
         "fewer_false_alarms": 212, 213, "reduceFalseAlarm", OnOff;
@@ -310,7 +314,7 @@ fn all_known() -> impl Iterator<Item = Known> {
     let copy = |k: &Known| Known { ..*k };
     let detected = DETECTED.iter().flat_map(|&(ai, sensitivity, seconds)| {
         let known =
-            |id, path, allowed| Known { id, section: "detection", commands: (342, 343), ai: Some(ai), path, allowed };
+            |id, path, allowed| Known { id, section: "detector", commands: (342, 343), ai: Some(ai), path, allowed };
         [known(sensitivity, "sensitivity", Range(0, 100)), known(seconds, "stayTime", Range(0, 8))]
     });
     KNOWN.iter().map(copy).chain(detected)
@@ -332,6 +336,7 @@ impl Known {
         let place = self.path.split('/').try_fold(document, |e, name| e.find(name))?;
         let value = match self.allowed {
             Words(on, _) => u8::from(place.text == on).to_string(),
+            Backwards(from, to) => (from + to - place.text.parse::<i32>().ok()?).to_string(),
             _ if place.text.is_empty() && !matches!(self.allowed, Text) => return None,
             _ => place.text.clone(),
         };
@@ -345,6 +350,7 @@ impl Known {
                     _ => Kind::Range(from, to),
                 }
             }
+            Backwards(from, to) => Kind::Range(from, to),
             Choice(all) => {
                 let mut all: Vec<_> = all.iter().map(|&c| c.to_owned()).collect();
                 if !all.contains(&value) {
@@ -368,6 +374,9 @@ impl Known {
         let (true, Some(place)) = (good, place) else { return false };
         place.text = match self.allowed {
             Words(on, off) => if value == "1" { on } else { off }.to_owned(),
+            Backwards(from, to) => {
+                value.parse().map_or_else(|_| place.text.clone(), |v: i32| (from + to - v).to_string())
+            }
             _ => value.to_owned(),
         };
         true

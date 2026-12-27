@@ -437,3 +437,83 @@ async fn all_the_real_ones_at_once() {
     }
     assert!(all.join_all().await.iter().all(|&p| p > 60));
 }
+
+#[tokio::test]
+async fn a_recorder_is_managed() {
+    let recorder = Mock::start("127.0.0.1:0", Model { channels: 4, vacant: 1, ..Model::default() }).await.unwrap();
+    let second = Mock::start("127.0.0.1:0", Model { channels: 2, ..Model::default() }).await.unwrap();
+    let folder = std::env::temp_dir().join(format!("camgrove-managed-{}", std::process::id()));
+    let fleet = Fleet::start(Store::new(folder.join("config"), None)).unwrap();
+    for port in [recorder.port, second.port] {
+        let login = Login { host: "127.0.0.1".into(), port, user: "admin".into(), password: "secret".into() };
+        assert!(matches!(fleet.ask(Request::AddDevice(login)).await, Response::Ok));
+    }
+    // Two at once, with the cameras of both.
+    let home = async || loop {
+        let Response::Home(h) = fleet.ask(Request::Home).await else { panic!() };
+        if h.devices.len() == 2 && h.devices.iter().all(|d| d.recorder && d.problem.is_none() && !d.model.is_empty()) {
+            return h;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let ids: Vec<_> = home().await.cameras.into_iter().map(|c| c.id).collect();
+    assert_eq!(ids.len(), 5);
+    let ok = async |r| assert!(matches!(fleet.ask(r).await, Response::Ok));
+
+    // One that is not wanted is not here any more, in no group, and it can come back.
+    ok(Request::SetGroup("Yard".into(), vec![ids[0].clone(), ids[1].clone()])).await;
+    ok(Request::Hide(ids[1].clone(), true)).await;
+    let now = home().await;
+    assert!(now.cameras.iter().all(|c| c.id != ids[1]) && now.cameras.len() == 4);
+    assert_eq!((now.devices[0].hidden.len(), now.groups["Yard"].len()), (1, 1));
+    ok(Request::Hide(ids[1].clone(), false)).await;
+    assert_eq!(home().await.cameras.len(), 5);
+
+    // One that is unplugged is seen so, and what is for all leaves it.
+    recorder.plug(2, false);
+    let away = async || home().await.cameras.iter().filter(|c| !c.online).map(|c| c.id.clone()).collect::<Vec<_>>();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while away().await != [ids[2].clone()] {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let Response::Switches(on) = fleet.ask(Request::Switches(Target::All)).await else { panic!() };
+    assert!(on.len() == 4 && !on.contains_key(&ids[2]));
+
+    // As one looks, so do the others, but each at its own place.
+    let look = async |id: &CameraId| match fleet.ask(Request::Detectors(id.clone())).await {
+        Response::Detectors(d) => d,
+        other => panic!("{other:?}"),
+    };
+    let mut people = look(&ids[0]).await.into_iter().find(|d| d.kind == "people").unwrap();
+    people.sensitivity = 77;
+    people.zone.as_mut().unwrap().cells.replace_range(..1, "0");
+    ok(Request::SetDetector(ids[0].clone(), people.clone())).await;
+    let Response::Plans(plans) = fleet.ask(Request::Plans(ids[0].clone())).await else { panic!() };
+    let mut plan = plans.into_iter().find(|p| p.task == "email" && p.kind == "vehicle").unwrap();
+    plan.hours = "1".repeat(7 * 24);
+    ok(Request::SetPlan(ids[0].clone(), plan.clone())).await;
+    let copy = Request::CopyDetection(ids[0].clone(), Target::All);
+    let Response::Done(done) = fleet.ask(copy).await else { panic!() };
+    assert!(done.len() == 3 && done.values().all(Option::is_none), "{done:?}");
+    let other = look(&ids[4]).await.into_iter().find(|d| d.kind == "people").unwrap();
+    assert!(other.sensitivity == 77 && other.zone != people.zone);
+    let Response::Plans(plans) = fleet.ask(Request::Plans(ids[4].clone())).await else { panic!() };
+    assert!(plans.contains(&plan));
+
+    let device = ids[0].device.clone();
+    assert!(matches!(fleet.ask(Request::Disks(device.clone())).await, Response::Disks(d) if d.len() == 1));
+    ok(Request::Format(device.clone(), 0)).await;
+    ok(Request::TryEmail(device.clone())).await;
+    ok(Request::Rename(device.clone(), "Shed".into())).await;
+    let named = async {
+        while !home().await.devices.iter().any(|d| d.id == device && d.name == "Shed") {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), named).await.expect("it has its new name");
+    assert_eq!(home().await.devices.len(), 2);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

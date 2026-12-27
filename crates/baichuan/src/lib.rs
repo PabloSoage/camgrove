@@ -8,6 +8,7 @@ mod adpcm;
 mod client;
 pub mod cmd;
 pub mod crypt;
+mod detection;
 mod documents;
 mod far;
 pub mod frame;
@@ -25,6 +26,7 @@ pub mod xml;
 
 pub use adpcm::decode_adpcm;
 pub use client::{Camera, Device, Event, Live, Login, Quality};
+pub use detection::{Channel, Detector, Disk, MOTION, Plan, Sizes, Zone};
 pub use documents::{Chime, Field};
 pub use far::{is_uid, tidy_host};
 pub use media::{Media, VideoCodec};

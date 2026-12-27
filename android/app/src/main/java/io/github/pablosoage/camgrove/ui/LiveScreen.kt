@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -243,10 +244,10 @@ fun fullScreen(): Boolean {
 
 /** Many cameras at once. Only those on the screen send video, and the small one. */
 @Composable
-fun WallScreen(group: String?) {
+fun WallScreen(target: Target) {
     val info = Home.info
     val wide = fullScreen()
-    val cameras = info.cameras.filter { it.online && (group == null || it.id in info.groups[group].orEmpty()) }
+    val cameras = info.of(target).filter { it.online }
     val grid = @Composable { modifier: Modifier ->
         BoxWithConstraints(modifier.fillMaxSize(), Alignment.Center) {
             // As big as they can be with all of them on the screen, and not smaller than what can be seen.
@@ -276,7 +277,7 @@ fun WallScreen(group: String?) {
             }
         }
     }
-    if (wide) grid(Modifier.background(Color.Black)) else Page(group ?: stringResource(R.string.all_cameras), scroll = false) { grid(Modifier) }
+    if (wide) grid(Modifier.background(Color.Black)) else Page(info.targets.firstOrNull { it.first == target }?.second ?: stringResource(R.string.all_cameras), scroll = false) { grid(Modifier) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -403,6 +404,9 @@ fun LiveScreen(camera: String) {
             Section {
                 Line(stringResource(R.string.recordings), icon = Icons.Rounded.VideoLibrary, onClick = {
                     Navigation.go(Place.Recordings(camera))
+                })
+                Line(stringResource(R.string.section_detection), icon = Icons.Rounded.CenterFocusStrong, onClick = {
+                    Navigation.go(Place.Detection(camera))
                 })
                 Line(stringResource(R.string.settings), icon = Icons.Rounded.Settings, onClick = {
                     Navigation.go(Place.CameraSettings(camera))

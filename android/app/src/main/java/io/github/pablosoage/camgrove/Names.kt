@@ -184,6 +184,26 @@ object Names {
         else -> R.string.action_push
     }
 
+    /** What a detector looks for. */
+    fun kind(what: String): Int = when (what) {
+        Seen.MOTION -> R.string.kind_motion
+        Seen.PEOPLE -> R.string.kind_people
+        Seen.VEHICLE -> R.string.kind_vehicle
+        Seen.ANIMAL -> R.string.kind_animal
+        Seen.FACE -> R.string.kind_face
+        Seen.PACKAGE -> R.string.kind_package
+        else -> R.string.kind_other
+    }
+
+    /** What is done when something is seen. */
+    fun plan(task: String, kind: String): Int = when {
+        kind == "always" -> R.string.plan_always
+        task == Actions.RECORDING -> R.string.plan_recording
+        task == Actions.EMAIL -> R.string.plan_email
+        task == Actions.PUSH -> R.string.plan_push
+        else -> R.string.plan_siren_on_alarm
+    }
+
     fun seen(what: String): Int = when (what) {
         Seen.PEOPLE -> R.string.seen_people
         Seen.VEHICLE -> R.string.seen_vehicle

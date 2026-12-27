@@ -60,7 +60,9 @@ fn columns(field: &Field, sizes: &BTreeMap<String, usize>) -> Option<usize> {
 }
 
 fn grid(ui: &mut Ui, field: &mut Field, columns: usize, can: bool) {
-    ui.label(field.path.split_once('/').map_or("", |(_, p)| p));
+    if let Some((_, name)) = field.path.split_once('/') {
+        ui.label(name);
+    }
     let rows = field.value.len() / columns;
     let height = if rows == 7 { 154.0 } else { 288.0 };
     let (r, painter) = ui.allocate_painter(vec2(512.0, height), if can { Sense::drag() } else { Sense::hover() });
@@ -135,6 +137,13 @@ fn grid(ui: &mut Ui, field: &mut Field, columns: usize, can: bool) {
     }
     // It was only zeros and ones.
     field.value = String::from_utf8(cells).unwrap_or_default();
+}
+
+/// The hours of a week, `1` or `0`.
+pub fn hours(ui: &mut Ui, name: &str, hours: &mut String) {
+    let mut field = Field { path: name.to_owned(), value: std::mem::take(hours) };
+    grid(ui, &mut field, 24, true);
+    *hours = field.value;
 }
 
 /// Everything, with its own names.
@@ -252,7 +261,7 @@ pub fn users(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Orders
     });
 }
 
-/// Chimes, a place to go back to, and the scenes of a hub.
+/// Chimes, and a place to go back to.
 pub fn extras(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Orders) {
     if let Some((on, seconds)) = &mut about.watch {
         card(ui, |ui| {
@@ -295,6 +304,10 @@ pub fn extras(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Order
             });
         });
     }
+}
+
+/// The scenes of a hub.
+pub fn scenes(ui: &mut Ui, device: &str, about: &mut Extras, orders: &mut Orders) {
     if let Some((now, all)) = &mut about.scenes {
         card(ui, |ui| {
             ui.heading(t("scenes"));
@@ -303,7 +316,7 @@ pub fn extras(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Order
                 std::iter::once(none).chain(all.iter().map(|(n, name)| (Some(*n), name.clone()))).collect();
             if let Some(n) = theme::tabs(ui, now, &all) {
                 *now = n;
-                orders.requests.push(Request::SetScene(id.device.clone(), n));
+                orders.requests.push(Request::SetScene(device.to_owned(), n));
             }
         });
     }

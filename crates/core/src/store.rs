@@ -47,6 +47,9 @@ pub struct DeviceConfig {
     /// The names of its cameras when it was last seen, for when it is not there.
     #[serde(default)]
     pub names: Vec<String>,
+    /// The channels whose cameras are not wanted here. The recorder goes on with them.
+    #[serde(default)]
+    pub hidden: Vec<u8>,
 }
 
 /// Somebody a hub lets in.
@@ -171,7 +174,8 @@ mod tests {
             assert!(store.load().unwrap().devices.is_empty());
             let login =
                 Login { host: "10.0.0.9".into(), port: 9000, user: "admin".into(), password: "very secret".into() };
-            let devices = vec![DeviceConfig { id: "a".into(), login, uid: None, names: vec!["Gate".into()] }];
+            let devices =
+                vec![DeviceConfig { id: "a".into(), login, uid: None, names: vec!["Gate".into()], hidden: vec![] }];
             store.save(&Config { devices, ..Config::default() }).unwrap();
             assert_eq!(store.load().unwrap().devices[0].login.password, "very secret");
             let raw = std::fs::read(folder.join("a/config")).unwrap();

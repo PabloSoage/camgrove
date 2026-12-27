@@ -1,7 +1,8 @@
 //! Only for whoever works on the program: it uses its own window and keeps pictures of it.
 //!
 //! `CAMGROVE_PICTURES` says where, and `CAMGROVE_STEPS` what to do, separated by spaces: `120,40` presses there,
-//! `120,40!` only goes there, `t:words` writes, `w:3` waits those seconds, `light` and `dark` change the colours,
+//! `120,40!` only goes there, `t:words` writes, `w:3` waits those seconds, `s:300` goes down
+//! that much, `light` and `dark` change the colours,
 //! and `p:name` keeps a picture.
 
 use std::path::PathBuf;
@@ -52,6 +53,13 @@ impl<A: eframe::App> eframe::App for Pictures<A> {
         let mut wait = Duration::from_millis(300);
         match step.split_once(':') {
             Some(("t", words)) => input.events.push(Event::Text(words.to_owned())),
+            Some(("s", down)) => input.events.push(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -down.parse().unwrap_or(0.0)),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            }),
             Some(("w", seconds)) => wait = Duration::from_secs(seconds.parse().unwrap_or(1)),
             Some((_, name)) => {
                 let file = self.folder.join(format!("{name}.png"));

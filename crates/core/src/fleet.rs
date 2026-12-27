@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use camgrove_baichuan::settings::Switch;
-use camgrove_baichuan::{Camera, Event, Login, Media, Moment, Quality, is_uid, tidy_host};
+use camgrove_baichuan::{Camera, Detector, Event, Login, Media, Moment, Quality, is_uid, tidy_host};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -59,6 +59,8 @@ struct State {
     /// Nothing while it is the first time.
     now: Option<Result<Camera, Problem>>,
     names: Vec<String>,
+    /// The channels whose camera is not connected to its recorder.
+    away: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -158,7 +160,7 @@ impl Fleet {
     }
 
     fn watch(&self, device: DeviceConfig) {
-        let (to, state) = watch::channel(State { rests: false, now: None, names: device.names });
+        let (to, state) = watch::channel(State { rests: false, now: None, names: device.names, away: Vec::new() });
         let wanted = Arc::new(Wanted { last: Mutex::new(Instant::now()), now: tokio::sync::Notify::new() });
         let (fleet, who) = (Arc::downgrade(&self.0), wanted.clone());
         let (login, uid) = (device.login, device.uid);
@@ -312,6 +314,38 @@ impl Fleet {
                 self.camera(&id).await?.set_document(id.channel, &name, &fields).await?;
                 Response::Ok
             }
+            Request::Detectors(id) => Response::Detectors(self.camera(&id).await?.detectors(id.channel).await?),
+            Request::SetDetector(id, to) => {
+                self.camera(&id).await?.set_detector(id.channel, &to).await?;
+                Response::Ok
+            }
+            Request::Plans(id) => Response::Plans(self.camera(&id).await?.plans(id.channel).await?),
+            Request::SetPlan(id, plan) => {
+                self.camera(&id).await?.set_plan(id.channel, &plan).await?;
+                Response::Ok
+            }
+            Request::CopyDetection(from, to) => Response::Done(self.copy_detection(&from, &to).await?),
+            Request::Disks(id) => Response::Disks(self.device(id).await?.disks().await?),
+            Request::Format(id, disk) => {
+                self.device(id).await?.format(disk).await?;
+                Response::Ok
+            }
+            Request::TryEmail(id) => {
+                self.device(id).await?.try_email().await?;
+                Response::Ok
+            }
+            Request::Rename(id, name) => {
+                self.device(id.clone()).await?.rename(&name).await?;
+                // It says its name when it is entered.
+                if let Some(d) = self.config().devices.into_iter().find(|d| d.id == id) {
+                    self.watch(d);
+                }
+                Response::Ok
+            }
+            Request::Hide(id, away) => {
+                self.hide(&id, away)?;
+                Response::Ok
+            }
             Request::Chimes(id) => Response::Chimes(self.camera(&id).await?.chimes(id.channel).await?),
             Request::SetChime(id, chime) => {
                 self.camera(&id).await?.set_chime(id.channel, &chime).await?;
@@ -389,13 +423,13 @@ impl Fleet {
     async fn add(&self, mut login: Login) -> Result<(), Problem> {
         login.host = tidy_host(&login.host);
         let camera = Camera::connect(&login).await?;
-        let names = names(&camera).await;
+        let names = names(&camera).await.0;
         drop(camera);
         // The same one again is a new password.
         let old =
             self.config().devices.into_iter().find(|d| (&d.login.host, d.login.port) == (&login.host, login.port));
-        let (id, uid) = old.map_or_else(|| (random_id(), None), |d| (d.id, d.uid));
-        let device = DeviceConfig { id: id.clone(), login, uid, names };
+        let (id, uid, hidden) = old.map_or_else(|| (random_id(), None, Vec::new()), |d| (d.id, d.uid, d.hidden));
+        let device = DeviceConfig { id: id.clone(), login, uid, names, hidden };
         self.configure(|c| match c.devices.iter_mut().find(|d| d.id == id) {
             Some(d) => *d = device.clone(),
             None => c.devices.push(device.clone()),
@@ -508,7 +542,7 @@ impl Fleet {
             ..HomeInfo::default()
         };
         // In the order in which they were added.
-        for id in config.devices.iter().map(|d| &d.id) {
+        for (id, hidden) in config.devices.iter().map(|d| (&d.id, &d.hidden)) {
             let Some(device) = devices.get(id) else { continue };
             let state = device.state.borrow().clone();
             let camera = state.now.as_ref().and_then(|s| s.as_ref().ok());
@@ -519,12 +553,22 @@ impl Fleet {
                 host: device.login.host.clone(),
                 model: info.model,
                 firmware: info.firmware,
+                recorder: info.recorder || state.names.len() > 1,
+                hidden: hidden
+                    .iter()
+                    .map(|&n| (n, state.names.get(usize::from(n)).cloned().unwrap_or_default()))
+                    .collect(),
                 anywhere: device.uid.is_some() || is_uid(&device.login.host),
                 problem: state.now.as_ref().and_then(|s| s.as_ref().err().copied()),
             });
             for (channel, name) in state.names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
-                let id = CameraId { device: id.clone(), channel: channel as u8 };
-                home.cameras.push(CameraInfo { id, name: name.clone(), online: camera.is_some() || state.rests });
+                let channel = channel as u8;
+                if hidden.contains(&channel) {
+                    continue;
+                }
+                let id = CameraId { device: id.clone(), channel };
+                let online = (camera.is_some() && !state.away.contains(&channel)) || state.rests;
+                home.cameras.push(CameraInfo { id, name: name.clone(), online });
             }
         }
         home
@@ -533,14 +577,24 @@ impl Fleet {
     /// The cameras that a target means, for an action.
     fn cameras(&self, to: &Target, action: Option<Action>) -> Result<Vec<CameraId>, Problem> {
         let home = self.home();
+        // Those that are not connected to their recorder cannot do anything: it is known already.
+        let away = |id: &CameraId| {
+            let devices = lock(&self.0.devices);
+            let state = devices.get(&id.device).map(|d| d.state.borrow().clone());
+            state.is_some_and(|s| matches!(s.now, Some(Ok(_))) && s.away.contains(&id.channel))
+        };
         let mut cameras: Vec<_> = match to {
             Target::These(list) => return Ok(list.clone()),
             Target::All => home.cameras.into_iter().map(|c| c.id).collect(),
+            Target::Device(device) => {
+                home.cameras.into_iter().map(|c| c.id).filter(|id| id.device == *device).collect()
+            }
             Target::Group(name) => home.groups.get(name).cloned().ok_or(Problem::Unknown)?,
         };
         if let Some(out) = action.and_then(|a| home.left_out.get(&a)) {
             cameras.retain(|c| !out.contains(c));
         }
+        cameras.retain(|c| !away(c));
         Ok(cameras)
     }
 
@@ -640,10 +694,11 @@ impl Fleet {
         let own = own.await;
         let devices: BTreeSet<_> = own.keys().map(|id| id.device.clone()).collect();
         let general = self.general_of(devices.into_iter().collect(), vec![action]).await;
+        let entire = matches!(to, Target::All | Target::Device(_));
         let mut done = BTreeMap::new();
         for (device, is) in &general {
             // The recorder is not only of a group.
-            if is.get(&action) == Some(&on) || !(on || matches!(to, Target::All)) {
+            if is.get(&action) == Some(&on) || !(on || entire) {
                 continue;
             }
             let camera = self.camera(&CameraId { device: device.clone(), channel: 0 }).await?;
@@ -659,7 +714,7 @@ impl Fleet {
                 Err(Problem::Unsupported) => drop(done.remove(id)),
                 Err(p) => drop(done.insert(id.clone(), Some(*p))),
                 // What each camera of a recorder had is kept, unless nobody would do it.
-                Ok(_) if !general || if on { !some } else { !matches!(to, Target::All) } => these.push(id.clone()),
+                Ok(_) if !general || if on { !some } else { !entire } => these.push(id.clone()),
                 Ok(_) => {}
             }
         }
@@ -682,6 +737,61 @@ impl Fleet {
         };
         let all = self.each(self.cameras(to, None)?, read).await;
         Ok(all.into_iter().filter_map(|(id, on)| Some((id, on.ok()?))).collect())
+    }
+
+    async fn device(&self, id: String) -> Result<Camera, Problem> {
+        self.camera(&CameraId { device: id, channel: 0 }).await
+    }
+
+    async fn copy_detection(
+        &self,
+        from: &CameraId,
+        to: &Target,
+    ) -> Result<BTreeMap<CameraId, Option<Problem>>, Problem> {
+        let first = self.camera(from).await?;
+        let (detectors, plans) = (first.detectors(from.channel).await?, first.plans(from.channel).await?);
+        let mut others = self.cameras(to, None)?;
+        others.retain(|id| id != from);
+        let (detectors, plans) = (Arc::new(detectors), Arc::new(plans));
+        let copy = |camera: Camera, channel| {
+            let (detectors, plans) = (detectors.clone(), plans.clone());
+            async move {
+                // Only what both have.
+                for own in camera.detectors(channel).await? {
+                    let Some(d) = detectors.iter().find(|d| d.kind == own.kind && d.most == own.most) else { continue };
+                    let sizes = own.sizes.and(d.sizes);
+                    let seconds = own.seconds.and(d.seconds);
+                    let to = Detector { sensitivity: d.sensitivity, seconds, sizes, ..own.clone() };
+                    if to != own {
+                        camera.set_detector(channel, &to).await?;
+                    }
+                }
+                for own in camera.plans(channel).await? {
+                    let same = plans.iter().find(|p| p.task == own.task && p.kind == own.kind);
+                    if let Some(plan) = same.filter(|p| **p != own) {
+                        camera.set_plan(channel, plan).await?;
+                    }
+                }
+                Ok(())
+            }
+        };
+        Ok(self.each(others, copy).await.into_iter().map(|(id, r)| (id, r.err())).collect())
+    }
+
+    fn hide(&self, id: &CameraId, away: bool) -> Result<(), Problem> {
+        self.configure(|c| {
+            let Some(d) = c.devices.iter_mut().find(|d| d.id == id.device) else { return };
+            d.hidden.retain(|n| *n != id.channel);
+            if away {
+                d.hidden.push(id.channel);
+                d.hidden.sort_unstable();
+                let lists = c.groups.values_mut().chain(c.left_out.values_mut());
+                lists.for_each(|l| l.retain(|camera| camera != id));
+                c.groups.retain(|_, l| !l.is_empty());
+            }
+        })?;
+        let _ = self.0.news.send(News::Changed);
+        Ok(())
     }
 
     async fn act(&self, action: Action, on: bool, to: &Target) -> Result<BTreeMap<CameraId, Option<Problem>>, Problem> {
@@ -810,7 +920,8 @@ impl Fleet {
 
     async fn saw(&self, camera: &Camera, device: &str, event: Event) {
         let id = CameraId { device: device.into(), channel: event.channel };
-        if !self.is_new(&id, &event.seen) {
+        let hidden = |c: &Config| c.devices.iter().any(|d| d.id == id.device && d.hidden.contains(&id.channel));
+        if hidden(&self.config()) || !self.is_new(&id, &event.seen) {
             return;
         }
         let name = camera.channel_name(event.channel).await;
@@ -887,21 +998,23 @@ fn random_id() -> String {
 }
 
 /// The names of the cameras of a device, by channel. Those of the channels without a camera are empty.
-async fn names(camera: &Camera) -> Vec<String> {
-    let vacant = camera.vacant().await;
+async fn names(camera: &Camera) -> (Vec<String>, Vec<u8>) {
+    let channels = camera.channels().await;
     let mut asked = tokio::task::JoinSet::new();
     let mut names = vec![String::new(); camera.device().channels.into()];
-    for channel in (0..camera.device().channels).filter(|c| !vacant.contains(c)) {
+    for channel in channels.iter().filter(|c| c.taken).map(|c| c.number) {
         let camera = camera.clone();
         asked.spawn(async move { (channel, camera.channel_name(channel).await) });
     }
     while let Some(answer) = asked.join_next().await {
         if let Ok((channel, name)) = answer {
             // One without a name is still a camera.
-            names[usize::from(channel)] = if name.is_empty() { (channel + 1).to_string() } else { name };
+            if let Some(place) = names.get_mut(usize::from(channel)) {
+                *place = if name.is_empty() { (channel + 1).to_string() } else { name };
+            }
         }
     }
-    names
+    (names, channels.into_iter().filter(|c| c.taken && !c.online).map(|c| c.number).collect())
 }
 
 /// Enters a device: at its address, or through the servers of its maker if it does not answer there.
@@ -944,14 +1057,14 @@ async fn look_after(
     state: watch::Sender<State>,
     wanted: Arc<Wanted>,
 ) {
-    let tell = |now: Result<Camera, Problem>, names: Option<Vec<String>>| {
+    let tell = |now: Result<Camera, Problem>, names: Option<(Vec<String>, Vec<u8>)>| {
         let was = state.borrow().now.as_ref().map(|n| n.as_ref().err().copied());
         let is = now.as_ref().err().copied();
         state.send_modify(|s| {
             s.now = Some(now);
             s.rests = false;
-            if let Some(names) = names {
-                s.names = names;
+            if let Some((names, away)) = names {
+                (s.names, s.away) = (names, away);
             }
         });
         if let (true, Some(fleet)) = (was != Some(is), fleet.upgrade()) {
@@ -965,16 +1078,25 @@ async fn look_after(
                 wait = Duration::from_secs(1);
                 // Before anything else, so that nothing is missed.
                 let events = camera.events().await;
-                let names = names(&camera).await;
-                let changed = state.borrow().names != names;
-                tell(Ok(camera.clone()), Some(names.clone()));
-                if let (true, Some(inner)) = (changed, fleet.upgrade()) {
-                    let save = |c: &mut Config| {
-                        if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
-                            d.names = names;
-                        }
-                    };
-                    let _ = Fleet(inner).configure(save);
+                let mut channels = camera.channels_news();
+                let keep = |names: Vec<String>| {
+                    if let Some(inner) = fleet.upgrade() {
+                        let save = |c: &mut Config| {
+                            if let Some(d) = c.devices.iter_mut().find(|d| d.id == id) {
+                                d.names = names;
+                            }
+                        };
+                        let _ = Fleet(inner).configure(save);
+                    }
+                };
+                // What it has said until now is about to be read.
+                camera.channels().await;
+                channels.mark_unchanged();
+                let now = names(&camera).await;
+                let changed = state.borrow().names != now.0;
+                tell(Ok(camera.clone()), Some(now.clone()));
+                if changed {
+                    keep(now.0);
                 }
                 let sleeps = camera.sleeps();
                 // Whoever has waited for it to connect uses it from now.
@@ -998,6 +1120,19 @@ async fn look_after(
                         let event = tokio::select! {
                             e = events.recv() => e,
                             () = camera.closed() => break,
+                            Ok(()) = channels.changed() => {
+                                let now = names(&camera).await;
+                                let renamed = state.borrow().names != now.0;
+                                if renamed || state.borrow().away != now.1 {
+                                    state.send_modify(|s| (s.names, s.away) = now.clone());
+                                    if renamed {
+                                        keep(now.0);
+                                    }
+                                    let Some(inner) = fleet.upgrade() else { return };
+                                    let _ = inner.news.send(News::Changed);
+                                }
+                                continue;
+                            }
                             () = &mut idle => {
                                 rests = true;
                                 break;

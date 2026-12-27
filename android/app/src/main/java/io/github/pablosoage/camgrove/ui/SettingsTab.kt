@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Hub
@@ -88,12 +89,26 @@ fun SettingsTab() = Column(
     val info = Home.info
     Allowances()
     Section(stringResource(R.string.cameras)) {
-        info.cameras.forEach { c ->
-            Line(c.name, icon = Icons.Rounded.Videocam, detail = info.devices.firstOrNull { it.id == c.device }?.model, onClick = {
-                Navigation.go(Place.CameraSettings(c.id))
-            })
+        info.devices.forEach { d ->
+            val cameras = info.cameras.filter { it.device == d.id }
+            // One that has never been reached has no cameras yet, and it can be taken away.
+            if (d.recorder || cameras.isEmpty()) {
+                val count = stringResource(R.string.connected_count, cameras.count { it.online }, cameras.size)
+                Line(
+                    d.name, icon = Icons.Rounded.Dns, warn = d.problem != null,
+                    detail = d.problem?.let { stringResource(Names.problem(it)) } ?: count,
+                    onClick = { Navigation.go(Place.Device(d.id)) },
+                ) { Text(stringResource(R.string.manage), color = MaterialTheme.colorScheme.primary) }
+            }
+            cameras.forEach { c ->
+                Line(
+                    c.name, if (d.recorder) Modifier.padding(start = 20.dp) else Modifier, icon = Icons.Rounded.Videocam,
+                    detail = if (!c.online) stringResource(R.string.offline) else d.model.takeIf { !d.recorder },
+                    onClick = { Navigation.go(Place.CameraSettings(c.id)) },
+                )
+            }
         }
-        Line(stringResource(R.string.add_camera), icon = Icons.Rounded.Add, onClick = { Navigation.go(Place.AddCamera) })
+        Line(stringResource(if (info.devices.isEmpty()) R.string.add_camera else R.string.add_another), icon = Icons.Rounded.Add, onClick = { Navigation.go(Place.AddCamera) })
     }
     Section(stringResource(R.string.groups)) {
         info.groups.forEach { (g, all) ->

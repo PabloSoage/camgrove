@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -146,6 +147,10 @@ private fun columns(f: Field, all: List<Field>): Int? {
     return columns.takeIf { it in 8..256 && f.value.length % it == 0 }
 }
 
+/** The hours of a week, `1` or `0`. */
+@Composable
+fun Hours(hours: String, change: (String) -> Unit) = Grid("", Field("hours", hours), 24, true) { change(it.value) }
+
 /** The first square that is touched says whether to mark or to clear the others. */
 @Composable
 private fun Grid(camera: String, field: Field, columns: Int, canWrite: Boolean, change: (Field) -> Unit) {
@@ -155,7 +160,9 @@ private fun Grid(camera: String, field: Field, columns: Int, canWrite: Boolean, 
     val photo by produceState<ImageBitmap?>(null, week) { if (!week) value = Home.photos[camera] }
     fun save() = change(field.copy(value = cells.joinToString("") { if (it) "1" else "0" }))
     val (on, line) = MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.outlineVariant
-    Text(field.path.substringAfter('/'), Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleSmall)
+    if ('/' in field.path) {
+        Text(field.path.substringAfter('/'), Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleSmall)
+    }
     if (canWrite) Text(stringResource(R.string.grid_about), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
     Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (week) {
@@ -172,8 +179,12 @@ private fun Grid(camera: String, field: Field, columns: Int, canWrite: Boolean, 
                             return (p.y / size.height * rows).toInt().coerceIn(0, rows - 1) * columns + x
                         }
                         val down = awaitFirstDown()
-                        down.consume()
                         var last = at(down.position)
+                        // Up and down is to move the page. Here, only a touch, or to the sides.
+                        if (awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } == null) {
+                            val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                            if (up == null || up.pressed || up.isConsumed) return@awaitEachGesture
+                        }
                         val mark = !cells[last]
                         // In a zone the squares are smaller than a finger.
                         val around = if (week) 0 else 2
@@ -183,7 +194,7 @@ private fun Grid(camera: String, field: Field, columns: Int, canWrite: Boolean, 
                             }
                         }
                         put(last % columns, last / columns)
-                        while (true) {
+                        while (currentEvent.changes.any { it.id == down.id && it.pressed }) {
                             val now = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                             // All that is between: a fast finger skips squares.
                             val to = at(now.position)

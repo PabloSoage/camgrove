@@ -39,7 +39,7 @@ pub fn with(name: &str, what: &[&str]) -> String {
 /// The name in the files of a word of the core.
 pub fn word(kind: &str, name: &str) -> String {
     let name = match (kind, name) {
-        ("seen", "dog_cat") => "animal",
+        ("seen" | "kind", "dog_cat") => "animal",
         ("problem", "account_device") => "account",
         ("choice", "blackAndWhite") => "black",
         ("choice", "keepOff") => "close",

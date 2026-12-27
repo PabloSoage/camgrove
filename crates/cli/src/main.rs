@@ -168,6 +168,61 @@ enum What {
         /// What to put in it.
         value: Option<String>,
     },
+    /// What a camera looks for and how, or change it.
+    Detection {
+        /// The camera.
+        camera: CameraId,
+        /// `motion`, `people`, `vehicle`, `dog_cat`...
+        kind: Option<String>,
+        /// The more, the less it takes.
+        #[arg(long, requires = "kind")]
+        sensitivity: Option<i32>,
+        /// For how many seconds it has to be there.
+        #[arg(long, requires = "kind")]
+        seconds: Option<u8>,
+        /// Draw where it looks.
+        #[arg(long, requires = "kind")]
+        zone: bool,
+        /// Have these cameras look as this one does. Each keeps where it looks.
+        #[arg(long, num_args = 1.., conflicts_with = "kind")]
+        copy_to: Vec<CameraId>,
+    },
+    /// When a camera records, warns and sounds, hour by hour from Sunday.
+    Plans {
+        /// The camera.
+        camera: CameraId,
+    },
+    /// The disks of a device.
+    Disks {
+        /// Its identifier, as `list` says.
+        device: String,
+        /// Erase this one, with everything that is recorded in it.
+        #[arg(long, requires = "sure")]
+        format: Option<u32>,
+        /// Yes, erase it.
+        #[arg(long, requires = "format")]
+        sure: bool,
+    },
+    /// Have a device send a test e-mail, to know whether it can.
+    TryEmail {
+        /// Its identifier, as `list` says.
+        device: String,
+    },
+    /// Give a device another name.
+    Rename {
+        /// Its identifier, as `list` says.
+        device: String,
+        /// The new one.
+        name: String,
+    },
+    /// Take a camera of a recorder away from here. The recorder still has it.
+    Hide {
+        /// The camera.
+        camera: CameraId,
+        /// Bring it back.
+        #[arg(long)]
+        back: bool,
+    },
     /// Battery, signal and disk of a camera.
     Health {
         /// The camera.
@@ -245,6 +300,9 @@ struct Turn {
     /// Only a group.
     #[arg(long, conflicts_with = "cameras")]
     group: Option<String>,
+    /// Only the cameras of a recorder, by its identifier.
+    #[arg(long, conflicts_with_all = ["cameras", "group"])]
+    device: Option<String>,
     /// Only these cameras. Without them, all.
     cameras: Vec<CameraId>,
 }
@@ -443,6 +501,48 @@ async fn run(cli: Cli) -> Result {
                 }
             }
         }
+        What::Detection { camera, copy_to, .. } if !copy_to.is_empty() => {
+            done(ask(&home, Request::CopyDetection(camera, Target::These(copy_to))).await?)?;
+        }
+        What::Detection { camera, kind, sensitivity, seconds, zone, .. } => {
+            let Response::Detectors(all) = ask(&home, Request::Detectors(camera.clone())).await? else { return Ok(()) };
+            let mut ours = all.into_iter().filter(|d| kind.as_ref().is_none_or(|k| *k == d.kind)).peekable();
+            ours.peek().ok_or("it does not look for that")?;
+            for mut d in ours {
+                if sensitivity.is_some() || seconds.is_some() {
+                    d.sensitivity = sensitivity.unwrap_or(d.sensitivity);
+                    d.seconds = seconds.or(d.seconds);
+                    ask(&home, Request::SetDetector(camera.clone(), d.clone())).await?;
+                }
+                let seconds = d.seconds.map(|s| format!(", {s} seconds")).unwrap_or_default();
+                println!("{}: sensitivity {} of {}{seconds}", d.kind, d.sensitivity, d.most);
+                if let Some(z) = d.zone.filter(|_| zone) {
+                    draw(&z.cells, z.columns as usize);
+                }
+            }
+        }
+        What::Plans { camera } => {
+            if let Response::Plans(all) = ask(&home, Request::Plans(camera)).await? {
+                for p in all {
+                    println!("{}, {}:", p.task, p.kind);
+                    draw(&p.hours, 24);
+                }
+            }
+        }
+        What::Disks { device, format: Some(number), .. } => {
+            drop(ask(&home, Request::Format(device, number)).await?);
+        }
+        What::Disks { device, .. } => {
+            if let Response::Disks(all) = ask(&home, Request::Disks(device)).await? {
+                for d in all {
+                    let state = if d.ready { "" } else { "  (it cannot be used)" };
+                    println!("{}  {} GB free of {}{state}", d.number, d.free / 1000, d.size / 1000);
+                }
+            }
+        }
+        What::TryEmail { device } => drop(ask(&home, Request::TryEmail(device)).await?),
+        What::Rename { device, name } => drop(ask(&home, Request::Rename(device, name)).await?),
+        What::Hide { camera, back } => drop(ask(&home, Request::Hide(camera, !back)).await?),
         What::Health { camera } => {
             if let Response::Health(h) = ask(&home, Request::Health(camera)).await? {
                 println!("{h:?}");
@@ -503,10 +603,18 @@ async fn list(home: &Home) -> Result {
     Ok(())
 }
 
+/// A table of `0` and `1`.
+fn draw(cells: &str, columns: usize) {
+    for row in cells.as_bytes().chunks(columns.max(1)) {
+        println!("  {}", row.iter().map(|c| if *c == b'1' { '#' } else { '.' }).collect::<String>());
+    }
+}
+
 async fn turn(home: &Home, turn: Turn, on: bool) -> Result {
-    let to = match (turn.group, turn.cameras) {
-        (Some(g), _) => Target::Group(g),
-        (None, c) if !c.is_empty() => Target::These(c),
+    let to = match (turn.group, turn.device, turn.cameras) {
+        (Some(g), ..) => Target::Group(g),
+        (_, Some(d), _) => Target::Device(d),
+        (.., c) if !c.is_empty() => Target::These(c),
         _ => Target::All,
     };
     done(ask(home, Request::Do { action: turn.action.into(), on, to }).await?)
@@ -598,9 +706,14 @@ async fn demo(what: What) -> Result {
         model.photo = std::fs::read(path)?.into();
     }
     let mut mocks = Vec::new();
-    for (i, (name, channels)) in [("Gate", 1), ("Yard", 3)].into_iter().enumerate() {
-        let model = Model { name: name.into(), channels, ..model.clone() };
+    // A camera alone and two recorders, with room for more. In the second one a camera is not connected.
+    for (i, (name, channels)) in [("Gate", 1), ("Yard", 3), ("Barn", 3)].into_iter().enumerate() {
+        let vacant = u8::from(i > 0);
+        let model = Model { name: name.into(), channels: channels + vacant, vacant, ..model.clone() };
         let mock = Mock::start(&format!("{listen}:{}", port + i as u16), model).await?;
+        if name == "Barn" {
+            mock.plug(1, false);
+        }
         println!("{name}: {listen}:{}, with {channels} cameras. admin / secret", mock.port);
         mocks.push(mock);
     }

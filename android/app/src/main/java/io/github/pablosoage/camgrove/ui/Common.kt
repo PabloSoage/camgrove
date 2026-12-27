@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import io.github.pablosoage.camgrove.Home
 import io.github.pablosoage.camgrove.Names
 import io.github.pablosoage.camgrove.R
+import io.github.pablosoage.camgrove.Target
 
 /** The same colours as in the other programs: grey, and the green of the icon only for what is on or can be touched. */
 private val Light = lightColorScheme(
@@ -84,12 +85,14 @@ fun Theme(content: @Composable () -> Unit) =
 sealed interface Place {
     data object Main : Place
     data class Live(val camera: String) : Place
-    data class Wall(val group: String?) : Place
+    data class Wall(val target: Target) : Place
     data class Recorded(val camera: String, val start: String, val end: String) : Place
     data class Recordings(val camera: String) : Place
     data class CameraSettings(val camera: String) : Place
     data class Documents(val camera: String) : Place
     data class Document(val camera: String, val name: String, val canWrite: Boolean) : Place
+    data class Detection(val camera: String) : Place
+    data class Device(val id: String) : Place
     data class Users(val device: String) : Place
     data object AddCamera : Place
     data class Groups(val name: String?) : Place

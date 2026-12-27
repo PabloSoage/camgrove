@@ -86,7 +86,7 @@ struct CamerasTab: View {
                     if home.known { welcome } else { ProgressView().frame(maxWidth: .infinity) }
                 } else {
                     siren
-                    if !home.modes.isEmpty || !home.groups.isEmpty { modes }
+                    if !home.modes.isEmpty || !home.some.isEmpty { modes }
                     VStack(spacing: 0) { ForEach(Home.bulk, id: \.self, content: bulk) }
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
@@ -121,7 +121,7 @@ struct CamerasTab: View {
             Button {
                 if sounding { Task { await home.act("siren", false, to: "all") } } else { choosing = true }
             } label: {
-                let text = home.group.map { t("siren_of", $0) } ?? t("siren_all")
+                let text = home.chosen.map { t("siren_of", $0.name) } ?? t("siren_all")
                 Label(sounding ? t("stop_sirens") : text, systemImage: "light.beacon.max.fill")
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                     .foregroundStyle(sounding ? .white : Color.alarm)
@@ -138,10 +138,10 @@ struct CamerasTab: View {
                     Button(m) { Task { await home.order("mode", m, done: t("mode_done", m)); await home.refresh() } }
                         .buttonStyle(.bordered)
                 }
-                if !home.groups.isEmpty {
-                    Picker(t("groups"), selection: $home.group) {
-                        Text(t("all")).tag(String?.none)
-                        ForEach(home.groups.keys.sorted(), id: \.self) { Text($0).tag(String?.some($0)) }
+                if !home.some.isEmpty {
+                    Picker(t("groups"), selection: $home.chosen) {
+                        Text(t("all")).tag(Some?.none)
+                        ForEach(home.some, id: \.self) { Text($0.name).tag(Some?.some($0)) }
                     }
                 }
             }

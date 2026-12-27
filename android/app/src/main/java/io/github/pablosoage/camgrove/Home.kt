@@ -146,6 +146,9 @@ object Home {
         return done(answer).also { if (action in Actions.SWITCHES) refresh() }
     }
 
+    /** Has others look as one does. Gives those that could not, and why. */
+    suspend fun copyDetection(from: String, to: Target): Map<String, String> = done(ask(request("copy_detection", from, to.json())))
+
     suspend fun mode(name: String): Map<String, String> = done(ask(request("mode", name))).also { refresh() }
 
     private fun done(answer: Answer): Map<String, String> {

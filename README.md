@@ -5,8 +5,8 @@
 A light client for Reolink cameras, written in Rust, for Android, iOS, Windows, macOS and Linux. It is meant for phones
 that are no longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
 
-> **Tried with one real recorder so far**, an RLN8-410 with five cameras, from outside and by its UID: entering, live
-> video, photos and reading its settings. Everything else has only been tried with simulated cameras that speak the same
+> **Tried with two real recorders so far**, both RLN8-410, from outside and by their UID: entering, live video, photos and
+> reading their settings. Everything else has only been tried with simulated cameras that speak the same
 > protocol. There are no releases yet: it has to be built.
 
 ## What it does
@@ -26,8 +26,16 @@ each camera can have its own way. They are kept encrypted in the phone.
 
 **Recordings** of the camera's card or disk: by day, with what was seen, forwards at up to 8×, saved as MP4.
 
+**What it looks for**, apart for movement, people, vehicles and animals: how sensitive it is, how long they have to be
+there, how big they have to be, where it looks, painted over the picture, and at which hours it records, warns or sounds.
+What is set in one camera can be copied to the others.
+
+**Several recorders** together, each with its cameras and its own page: main switches, disks, a test e-mail, its name, its
+clock, restarting and updating it. A camera can be taken away from the app and brought back; its channel can only be
+freed in the screen of the recorder, as Reolink offers no way to do it from outside.
+
 **All the settings** in one page for each camera, and an advanced editor for everything else that the camera keeps: mail
-server, FTP, schedules painted over a week, detection zones painted over the picture, timelapse, patrols, chimes, scenes.
+server, FTP, timelapse, patrols, chimes, scenes.
 
 **Who can enter** each camera: its users, with their passwords and what they may do.
 
@@ -41,6 +49,7 @@ server, FTP, schedules painted over a week, detection zones painted over the pic
 | Talking | ✓ | ✓ | ✓ | |
 | Alerts | ✓ | only while it is open | while it is open | ✓ |
 | Recordings | ✓ | ✓ | ✓ | ✓ |
+| Detection, and managing recorders | ✓ | ✓ | ✓ | without painting |
 | Settings | ✓ | not the advanced ones | ✓ | not the advanced ones |
 | Tells when there is a new version | ✓ | | ✓ | |
 | Being the hub | | | | ✓ |
@@ -74,7 +83,7 @@ of the camera: see [SECURITY.md](SECURITY.md). When Reolink's relay has to pass 
 Rust 1.95 or later.
 
     cargo test --workspace --exclude camgrove-desktop     # library, hub and terminal
-    cargo run -p camgrove -- demo                         # two simulated cameras, to try the apps
+    cargo run -p camgrove -- demo                         # a camera and two recorders, simulated
 
 - **Android**: Android SDK and NDK, JDK 21, `cargo install cargo-ndk`; then `./gradlew :app:assembleDebug` in `android`.
 - **Windows**: `scripts\build-windows.ps1` builds FFmpeg with vcpkg the first time, and links it in.

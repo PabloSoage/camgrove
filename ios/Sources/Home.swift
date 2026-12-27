@@ -11,6 +11,19 @@ struct Camera: Identifiable, Hashable {
 struct Device: Identifiable {
     let id, name, host, model, firmware: String
     let anywhere: Bool
+    /// Whether it has the cameras of others.
+    let recorder: Bool
+    /// The cameras that are not wanted here: their channels and their names.
+    let hidden: [(channel: Int, name: String)]
+    let problem: String?
+}
+
+/// Some of the cameras: those of a group, or those of a recorder.
+struct Some: Hashable {
+    let name: String
+    let device: String?
+
+    var target: Any { device.map { ["device": $0] } ?? ["group": name] }
 }
 
 struct Alert: Identifiable {
@@ -55,7 +68,7 @@ final class Home: ObservableObject {
     @Published var hub: String?
     @Published var message: String?
     @Published var sirensUntil = Date.distantPast
-    @Published var group: String?
+    @Published var chosen: Some?
 
     private var started = false
 
@@ -108,7 +121,13 @@ final class Home: ObservableObject {
                 func text(_ n: String) -> String { d[n] as? String ?? "" }
                 return Device(
                     id: text("id"), name: text("name"), host: text("host"), model: text("model"),
-                    firmware: text("firmware"), anywhere: d["anywhere"] as? Bool ?? false
+                    firmware: text("firmware"), anywhere: d["anywhere"] as? Bool ?? false,
+                    recorder: d["recorder"] as? Bool ?? false,
+                    hidden: (d["hidden"] as? [[Any]] ?? []).compactMap { h in
+                        guard h.count == 2, let channel = h[0] as? Int, let name = h[1] as? String else { return nil }
+                        return (channel, name)
+                    },
+                    problem: d["problem"] as? String
                 )
             }
             cameras = (o["cameras"] as? [Json] ?? []).compactMap { c in
@@ -166,11 +185,19 @@ final class Home: ObservableObject {
         await refresh()
     }
 
-    /// All, or those of the group that is seen.
-    var target: Any { group.map { ["group": $0] as Any } ?? "all" }
+    /// All, or those of the group or the recorder that is seen.
+    var target: Any { chosen?.target ?? "all" }
+
+    /// With more than one device, each recorder can be seen apart.
+    var some: [Some] {
+        devices.filter { $0.recorder && devices.count > 1 }.map { Some(name: $0.name, device: $0.id) }
+            + groups.keys.sorted().map { Some(name: $0, device: nil) }
+    }
 
     var shown: [Camera] {
-        guard let group, let these = groups[group] else { return cameras }
+        guard let chosen, some.contains(chosen) else { return cameras }
+        if let device = chosen.device { return cameras.filter { $0.device == device } }
+        let these = groups[chosen.name] ?? []
         return cameras.filter { these.contains($0.id) }
     }
 
@@ -190,7 +217,7 @@ final class Home: ObservableObject {
             return
         }
         hub = await Core.run { Core.taken(camgrove_hub()) }
-        (cameras, photos, group, general) = ([], [:], nil, [:])
+        (cameras, photos, chosen, general) = ([], [:], nil, [:])
         await refresh()
     }
 }

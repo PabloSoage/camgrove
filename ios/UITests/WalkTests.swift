@@ -88,6 +88,46 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.cells.firstMatch.waitForExistence(timeout: 40), "no alert came")
         sleep(2)
         shot("7-alerts")
+
+        // An NVR as well, next to the camera.
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Add another"].firstMatch.tap()
+        type("127.0.0.1:9311", in: app.textFields["address"])
+        type("secret", in: app.secureTextFields["password"])
+        app.swipeUp()
+        app.buttons["add"].tap()
+        let manage = app.buttons["manage Yard"].firstMatch
+        XCTAssert(manage.waitForExistence(timeout: 30))
+        for _ in 0..<5 {
+            if let no = [phone, app].map({ $0.buttons["Not Now"].firstMatch }).first(where: \.exists) {
+                no.tap()
+                break
+            }
+            sleep(1)
+        }
+        shot("8-settings")
+        manage.tap()
+        XCTAssert(app.staticTexts["Cameras"].firstMatch.waitForExistence(timeout: 10))
+        sleep(2)
+        shot("8b-nvr")
+        app.swipeUp()
+        sleep(1)
+        shot("8c-nvr")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.tabBars.buttons["Cameras"].tap()
+        XCTAssert(card.waitForExistence(timeout: 10))
+        card.tap()
+        app.buttons["Detection"].firstMatch.tap()
+        let zone = app.descendants(matching: .any)["zone"].firstMatch
+        XCTAssert(zone.waitForExistence(timeout: 20))
+        app.buttons["Ignore"].firstMatch.tap()
+        zone.coordinate(withNormalizedOffset: .init(dx: 0.1, dy: 0.2))
+            .press(forDuration: 0.1, thenDragTo: zone.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.2)))
+        XCTAssert(app.buttons["As it was"].waitForExistence(timeout: 10))
+        shot("8d-detection")
+        app.swipeUp()
+        sleep(1)
+        shot("8e-detection")
         XCTAssertEqual(app.state, .runningForeground)
     }
 }

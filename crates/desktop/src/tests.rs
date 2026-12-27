@@ -242,3 +242,51 @@ fn a_hub_with_its_link() {
     trial.until(|w| w.query_by_label(t("talking")).is_some());
     trial.press(t("settings"));
 }
+
+#[test]
+fn a_recorder_is_managed_in_its_page() {
+    let mut trial = Trial::new("machine");
+    let recorder = Model { channels: 3, name: "Barn".into(), ..Model::default() };
+    let recorder = trial.runtime.block_on(Mock::start("127.0.0.1:0", recorder)).unwrap();
+    let store = Store::new(trial.folder.join("app"), None);
+    let logins = [trial.login(), Login { port: recorder.port, ..trial.login() }];
+    trial.runtime.block_on(async {
+        let home = Home::open(store.clone()).unwrap();
+        for login in logins {
+            assert!(matches!(home.ask(Request::AddDevice(login)).await, Response::Ok));
+        }
+    });
+    trial.window = Harness::builder()
+        .with_size([1280.0, 2400.0])
+        .build_eframe(move |c| App::new(&c.egui_ctx, store, microphone).unwrap());
+    let told = |cmd, what: &str| recorder.asked().iter().filter(|(c, b)| *c == cmd && b.contains(what)).count();
+
+    trial.press("Barn");
+    trial.until(|w| w.query_by_label(t("format_disk")).is_some());
+    // A camera goes from here, and comes back. The recorder knows nothing of it.
+    trial.window.query_all_by_label(crate::theme::icon::TRASH).next().unwrap().click_accesskit();
+    trial.press(&format!("{}: Barn 1", t("remove_camera")));
+    trial.until(|w| w.query_all_by_label("Barn 1").next().is_none());
+    trial.press(t("show_camera"));
+    trial.until(|w| w.query_all_by_label("Barn 1").next().is_some());
+    // Nothing is lost without saying twice that it is wanted.
+    trial.press(t("format_disk"));
+    trial.window.query_all_by_label(t("format_disk")).last().unwrap().click_accesskit();
+    trial.window.step();
+    assert_eq!(told(cmd::FORMAT, ""), 0);
+    trial.press(t("format_sure"));
+    trial.window.query_all_by_label(t("format_disk")).last().unwrap().click_accesskit();
+    trial.until(|_| told(cmd::FORMAT, "<initId>0") == 1);
+
+    trial.press(&format!("{}: Barn 2", t("section_detection")));
+    trial.press(&word("kind", "people"));
+    trial.press(t("mark_none"));
+    trial.until(|_| told(343, "<type>people</type>") == 1);
+    trial.press(t("as_it_was"));
+    trial.until(|_| told(343, "<type>people</type>") == 2);
+    assert!(recorder.asked().iter().any(|(c, b)| *c == 343 && b.contains("<area>AAAA")));
+    trial.press(t("copy_detection"));
+    // The first one with that name is the place at the left.
+    trial.window.query_all_by_label(t("all_cameras")).last().unwrap().click_accesskit();
+    trial.until(|w| w.query_by_label(t("copied")).is_some());
+}

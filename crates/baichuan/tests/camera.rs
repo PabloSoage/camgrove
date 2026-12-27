@@ -5,8 +5,8 @@ use std::time::Duration;
 use camgrove_baichuan::mock::{Mock, Model, Way};
 use camgrove_baichuan::settings::{Kind, Setting, Switch};
 use camgrove_baichuan::{
-    Camera, Error, Event, Field, Login, Media, Patrol, Preset, Quality, Recordings, Turn, User, UserChange, VideoCodec,
-    cmd,
+    Camera, Error, Event, Field, Login, Media, Patrol, Plan, Preset, Quality, Recordings, Sizes, Turn, User,
+    UserChange, VideoCodec, cmd,
 };
 
 async fn camera(model: Model) -> (Mock, Camera) {
@@ -368,4 +368,89 @@ async fn who_can_enter() {
     }
     assert_eq!(mock.asked().len(), 3);
     assert!(!format!("{:?}", UserChange::Password("a".into(), "hidden".into())).contains("hidden"));
+}
+
+#[tokio::test]
+async fn it_looks_where_and_when_it_is_told() {
+    let (mock, camera) = camera(Model { channels: 3, ..Model::default() }).await;
+    let get = async |kind: &str| {
+        let all = camera.detectors(1).await.unwrap();
+        assert_eq!(all.iter().map(|d| d.kind.as_str()).collect::<Vec<_>>(), ["motion", "people", "vehicle", "dog_cat"]);
+        all.into_iter().find(|d| d.kind == kind).unwrap()
+    };
+    let mut motion = get("motion").await;
+    // The camera says 10 of 50, which is a lot: it counts backwards.
+    assert_eq!((motion.sensitivity, motion.most, motion.seconds), (41, 50, None));
+    let changes = mock.asked().len();
+    camera.set_detector(1, &motion).await.unwrap();
+    assert_eq!(mock.asked().len(), changes, "nothing is written if it is already so");
+    motion.sensitivity = 50;
+    let zone = motion.zone.as_mut().unwrap();
+    assert_eq!((zone.columns, zone.rows, zone.cells.matches('1').count()), (141, 78, 141 * 78));
+    zone.cells.replace_range(..141, &"0".repeat(141));
+    camera.set_detector(1, &motion).await.unwrap();
+    assert_eq!(get("motion").await, motion);
+    let (number, body) = mock.asked().pop().unwrap();
+    assert_eq!(number, 47);
+    assert!(body.contains("<sensitivityDefault>1</sensitivityDefault>") && body.contains("<valueTable>AAAA"));
+    // Its document, seen as it is, says the squares one by one, and writes them as the camera does.
+    let field = async || {
+        let all = camera.document(1, "motion").await.unwrap();
+        all.into_iter().find(|f| f.path.ends_with("valueTable")).unwrap()
+    };
+    let mut cells = field().await;
+    assert_eq!(cells.value, motion.zone.as_ref().unwrap().cells);
+    cells.value.replace_range(..1, "1");
+    camera.set_document(1, "motion", std::slice::from_ref(&cells)).await.unwrap();
+    assert!(mock.asked().pop().unwrap().1.contains("<valueTable>gAAA"));
+    assert_eq!(field().await, cells);
+
+    let mut people = get("people").await;
+    assert_eq!((people.sensitivity, people.most, people.seconds), (60, 100, Some(0)));
+    people.sensitivity = 80;
+    people.seconds = Some(3);
+    people.sizes = Some(Sizes { min: (50, 100), max: (900, 1000) });
+    camera.set_detector(1, &people).await.unwrap();
+    assert_eq!(get("people").await, people);
+    // The others, and the other cameras, are as they were.
+    assert_eq!(get("vehicle").await.sensitivity, 60);
+    assert_eq!(camera.detectors(0).await.unwrap()[1].sensitivity, 60);
+    people.sensitivity = 101;
+    assert!(matches!(camera.set_detector(1, &people).await, Err(Error::Unsupported)));
+
+    let plans = camera.plans(1).await.unwrap();
+    let find =
+        |all: &[Plan], task: &str, kind: &str| all.iter().find(|p| p.task == task && p.kind == kind).unwrap().clone();
+    assert_eq!(plans.len(), 4 * 4 + 1);
+    assert!(find(&plans, "email", "people").hours.bytes().all(|b| b == b'1'));
+    let mut always = find(&plans, "recording", "always");
+    always.hours.replace_range(..24, &"1".repeat(24));
+    camera.set_plan(1, &always).await.unwrap();
+    let after = camera.plans(1).await.unwrap();
+    assert_eq!(find(&after, "recording", "always"), always);
+    assert_eq!(after.iter().filter(|p| !plans.contains(p)).count(), 1);
+}
+
+#[tokio::test]
+async fn a_recorder_says_what_it_has() {
+    let (mock, camera) = camera(Model { channels: 4, vacant: 1, ..Model::default() }).await;
+    let online = async || camera.channels().await.iter().map(|c| (c.taken, c.online)).collect::<Vec<_>>();
+    assert_eq!(online().await, [(true, true), (true, true), (true, true), (false, false)]);
+    let _events = camera.events().await.unwrap();
+    let mut news = camera.channels_news();
+    mock.plug(1, false);
+    news.changed().await.unwrap();
+    assert_eq!(online().await, [(true, true), (true, false), (true, true), (false, false)]);
+
+    let disks = camera.disks().await.unwrap();
+    assert_eq!((disks.len(), disks[0].number, disks[0].ready), (1, 0, true));
+    assert!(matches!(camera.format(5).await, Err(Error::Unsupported)));
+    camera.format(0).await.unwrap();
+    assert!(matches!(mock.asked().pop(), Some((103, b)) if b.contains("<initId>0</initId>")));
+    camera.try_email().await.unwrap();
+    assert!(matches!(mock.asked().pop(), Some((141, b)) if b.contains("<smtpServer>smtp.example.com</smtpServer>")));
+    camera.rename("Barn").await.unwrap();
+    assert!(matches!(mock.asked().pop(), Some((105, b)) if b.contains("<deviceName>Barn</deviceName>")));
+    let again = Camera::connect(&login(&mock, "secret")).await.unwrap();
+    assert_eq!(again.device().name, "Barn");
 }

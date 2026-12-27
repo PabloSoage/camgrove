@@ -35,10 +35,14 @@ fun request(name: String, vararg with: Any): String = when (with.size) {
 sealed interface Target {
     data object All : Target
     data class Group(val name: String) : Target
+
+    /** Those of a recorder. */
+    data class Device(val id: String) : Target
     data class These(val cameras: List<String>) : Target
 
     fun json(): Any = when (this) {
         All -> "all"
+        is Device -> JSONObject().put("device", id)
         is Group -> JSONObject().put("group", name)
         is These -> JSONObject().put("these", JSONArray(cameras))
     }
@@ -46,6 +50,7 @@ sealed interface Target {
     companion object {
         fun parse(from: Any): Target = when {
             from !is JSONObject -> All
+            from.has("device") -> Device(from.getString("device"))
             from.has("group") -> Group(from.getString("group"))
             else -> These(from.getJSONArray("these").strings())
         }
@@ -73,6 +78,10 @@ data class Device(
     val firmware: String,
     val problem: String?,
     val anywhere: Boolean,
+    /** Whether it has the cameras of others. */
+    val recorder: Boolean = false,
+    /** The cameras that are not wanted here: their channels and their names. */
+    val hidden: List<Pair<Int, String>> = emptyList(),
 )
 
 data class Camera(val id: String, val name: String, val online: Boolean) {
@@ -110,6 +119,19 @@ data class Info(
     val mail: Boolean = false,
 ) {
     fun name(camera: String): String = cameras.firstOrNull { it.id == camera }?.name ?: camera
+    fun device(id: String): Device? = devices.firstOrNull { it.id == id }
+
+    /** Those that are chosen at the start: with more than one device, also each recorder. */
+    val targets: List<Pair<Target, String>>
+        get() = devices.filter { it.recorder && devices.size > 1 }.map { Target.Device(it.id) to it.name } +
+            groups.keys.map { Target.Group(it) to it }
+
+    fun of(target: Target): List<Camera> = when (target) {
+        Target.All -> cameras
+        is Target.Device -> cameras.filter { it.device == target.id }
+        is Target.Group -> cameras.filter { it.id in groups[target.name].orEmpty() }
+        is Target.These -> cameras.filter { it.id in target.cameras }
+    }
 
     companion object {
         fun parse(o: JSONObject) = Info(
@@ -117,7 +139,10 @@ data class Info(
                 Device(
                     it.getString("id"), it.getString("name"), it.getString("host"), it.getString("model"),
                     it.getString("firmware"), it.text("problem"),
-                    it.optBoolean("anywhere"),
+                    it.optBoolean("anywhere"), it.optBoolean("recorder"),
+                    it.optJSONArray("hidden")?.let { all ->
+                        (0 until all.length()).map { i -> all.getJSONArray(i).run { getInt(0) to getString(1) } }
+                    }.orEmpty(),
                 )
             },
             cameras = o.getJSONArray("cameras").objects().map {

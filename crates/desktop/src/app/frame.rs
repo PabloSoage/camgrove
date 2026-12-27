@@ -43,7 +43,7 @@ impl App {
         self.order(Request::Whole { action, on, to: self.target() });
     }
 
-    fn set_general(&mut self, device: &str, action: Action, on: bool) {
+    pub(super) fn set_general(&mut self, device: &str, action: Action, on: bool) {
         if self.lets(device, action) == on {
             return;
         }
@@ -94,12 +94,33 @@ impl App {
             });
         });
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for c in &self.info.cameras {
-                let here = matches!(&self.page, Page::Live(x) | Page::Camera(x) | Page::Recordings(x) if *x == c.id);
-                let drawing = if c.online { icon::VIDEO_CAMERA } else { icon::VIDEO_CAMERA_SLASH };
-                if theme::place(ui, drawing, &c.name, here, Some(c.online)) {
-                    go = Some(Page::Live(c.id.clone()));
+            for d in &self.info.devices {
+                let cameras = self.info.cameras.iter().filter(|c| c.id.device == d.id).collect::<Vec<_>>();
+                // One that has never been reached has no cameras yet, and it can be taken away.
+                let whole = d.recorder || cameras.is_empty();
+                if whole {
+                    let here = matches!(&self.page, Page::Device(x) if *x == d.id);
+                    if theme::place(ui, icon::HARD_DRIVES, &d.name, here, d.problem.map(|_| false)) {
+                        go = Some(Page::Device(d.id.clone()));
+                    }
                 }
+                let inside = egui::Margin { left: if whole { 14 } else { 0 }, ..egui::Margin::ZERO };
+                Frame::new().inner_margin(inside).show(ui, |ui| {
+                    for c in cameras {
+                        let here = match &self.page {
+                            Page::Live(x) | Page::Camera(x) | Page::Recordings(x) | Page::Detection(x) => *x == c.id,
+                            _ => false,
+                        };
+                        let drawing = if c.online { icon::VIDEO_CAMERA } else { icon::VIDEO_CAMERA_SLASH };
+                        if theme::place(ui, drawing, &c.name, here, Some(c.online)) {
+                            go = Some(Page::Live(c.id.clone()));
+                        }
+                    }
+                });
+                ui.add_space(if whole { 8.0 } else { 0.0 });
+            }
+            if !self.info.devices.is_empty() && theme::place(ui, icon::PLUS, t("add_another"), false, None) {
+                go = Some(Page::Enter);
             }
         });
         if let Some(to) = go {
@@ -114,7 +135,10 @@ impl App {
             Page::Alerts => (t("alerts").to_owned(), None),
             Page::Settings => (t("settings").to_owned(), None),
             Page::Enter => (t("add_camera").to_owned(), None),
-            Page::Live(c) | Page::Recordings(c) | Page::Camera(c) => (self.name(c), Some(c.clone())),
+            Page::Device(d) => (self.target_name(&Target::Device(d.clone())), None),
+            Page::Live(c) | Page::Recordings(c) | Page::Camera(c) | Page::Detection(c) => {
+                (self.name(c), Some(c.clone()))
+            }
         };
         let mut go = None;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -126,6 +150,7 @@ impl App {
                 let all = [
                     (Page::Live(c.clone()), t("live").to_owned()),
                     (Page::Recordings(c.clone()), t("recordings").to_owned()),
+                    (Page::Detection(c.clone()), t("section_detection").to_owned()),
                     (Page::Camera(c), t("settings").to_owned()),
                 ];
                 go = theme::tabs(ui, &self.page, &all);
@@ -141,10 +166,10 @@ impl App {
 
     fn siren(&mut self, ui: &mut Ui) {
         let sounding = self.sirens.is_some_and(|s| s.elapsed() < SIREN);
-        let text = match &self.group {
+        let text = match self.target() {
             _ if sounding => t("stop_sirens").to_owned(),
-            Some(g) => with("siren_of", &[g]),
-            None => t("siren_all").to_owned(),
+            Target::All => t("siren_all").to_owned(),
+            some => with("siren_of", &[&self.target_name(&some)]),
         };
         let button = theme::danger(ui, &format!("{}  {text}", icon::SIREN), sounding);
         let button = ui.add(button.min_size(vec2(0.0, 36.0)));
@@ -208,15 +233,13 @@ impl App {
             }
         }
         let modes: Vec<_> = self.info.modes.keys().cloned().collect();
-        if !self.info.groups.is_empty() || !modes.is_empty() {
+        let targets = self.targets();
+        if targets.len() > 1 || !modes.is_empty() {
             ui.horizontal(|ui| {
-                if !self.info.groups.is_empty() {
-                    let all = std::iter::once((None, t("all").to_owned()));
-                    let all: Vec<_> =
-                        all.chain(self.info.groups.keys().map(|g| (Some(g.clone()), g.clone()))).collect();
-                    if let Some(group) = theme::tabs(ui, &self.group, &all) {
-                        self.group = group;
-                    }
+                if targets.len() > 1
+                    && let Some(seen) = theme::tabs(ui, &self.target(), &targets)
+                {
+                    self.seen = seen;
                 }
                 for mode in modes {
                     if ui.button(&mode).clicked() {

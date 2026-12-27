@@ -8,9 +8,30 @@ struct SettingsTab: View {
 
     var body: some View {
         List {
-            Section(t("cameras")) {
-                ForEach(home.cameras) { c in NavigationLink(c.name) { CameraSettings(camera: c) } }
-                NavigationLink(t("add_camera")) { AddCamera() }
+            ForEach(home.devices) { d in
+                let cameras = home.cameras.filter { $0.device == d.id }
+                Section {
+                    // One that has never been reached has no cameras yet, and it can be taken away.
+                    if d.recorder || cameras.isEmpty {
+                        NavigationLink { DeviceScreen(id: d.id) } label: {
+                            VStack(alignment: .leading) {
+                                Text(d.name).font(.headline)
+                                let connected = t("connected_count", "\(cameras.filter(\.online).count)", "\(cameras.count)")
+                                Text(d.problem.map { word("problem", $0) } ?? connected).font(.caption)
+                                    .foregroundStyle(d.problem == nil ? Color.secondary : .alarm)
+                            }
+                        }
+                        .accessibilityIdentifier("manage \(d.name)")
+                    }
+                    ForEach(cameras) { c in
+                        NavigationLink { CameraSettings(camera: c) } label: {
+                            LabeledContent(c.name, value: c.online ? "" : t("offline"))
+                        }
+                    }
+                }
+            }
+            Section {
+                NavigationLink(t(home.devices.isEmpty ? "add_camera" : "add_another")) { AddCamera() }
                 NavigationLink(t("groups")) { GroupsScreen() }
             }
             Section(t("hub")) { NavigationLink(home.hub ?? t("hub_none")) { HubScreen() } }
@@ -210,24 +231,24 @@ struct CameraSettings: View {
                     ))
                 }
             }
+            Section { NavigationLink(t("section_detection")) { DetectionScreen(camera: camera) } }
             if !health.isEmpty { Section(t("health")) { state } }
-            if let settings {
+            // Those of the detectors have a page of their own.
+            if let settings = settings?.filter({ $0.section != "detector" }) {
                 ForEach(settings.map(\.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }, id: \.self) { s in
                     Section(word("section", s)) { ForEach(settings.filter { $0.section == s }, content: row) }
                 }
             } else {
                 ProgressView()
             }
-            access
-            Section(device.map { "\($0.model) · \($0.firmware)" } ?? "") {
-                Button(t("set_clock")) { Task { await home.order("maintain", camera.device, "set_clock", done: t("done")) } }
-                Button(t("reboot")) { ask("reboot") { await home.order("maintain", camera.device, "reboot", done: t("done")) } }
-                Button(t("remove_camera"), role: .destructive) {
-                    ask("remove_camera") {
-                        await home.order("remove_device", camera.device)
-                        await home.refresh()
-                        dismiss()
-                    }
+            if home.mail {
+                Button(t("mail_here")) { ask("mail_here", "mail_here_detail") { await home.order("mail_here", camera.id, done: t("done")) } }
+            }
+            if let device {
+                if device.recorder {
+                    Section { NavigationLink(t("belongs", device.name)) { DeviceScreen(id: device.id) } }
+                } else {
+                    Machine(device: device) { dismiss() }
                 }
             }
         }
@@ -253,23 +274,6 @@ struct CameraSettings: View {
         if let w = health["wifi"] as? Int { LabeledContent(t("wifi"), value: w < 0 ? "\(w) dBm" : "\(w)/4") }
         if let d = health["disk"] as? [Double], d.count == 2 {
             LabeledContent(t("disk"), value: String(format: "%.0f / %.0f GB", d[1] / 1000, d[0] / 1000))
-        }
-    }
-
-    @ViewBuilder private var access: some View {
-        Section {
-            let only = device?.host.range(of: "^[A-Z0-9]{16}$", options: .regularExpression) != nil
-            Toggle(isOn: .init(get: { device?.anywhere ?? false }, set: { on in
-                Task { await home.order("anywhere", camera.device, on); await home.refresh() }
-            })) {
-                Text(t("anywhere"))
-                Text(t("anywhere_detail")).font(.caption).foregroundStyle(.secondary)
-            }
-            .disabled(only)
-            if home.mail {
-                Button(t("mail_here")) { ask("mail_here", "mail_here_detail") { await home.order("mail_here", camera.id, done: t("done")) } }
-            }
-            NavigationLink(t("users")) { UsersScreen(device: camera.device) }
         }
     }
 

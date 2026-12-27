@@ -18,8 +18,8 @@ pub use api::*;
 pub use camgrove_baichuan as baichuan;
 pub use camgrove_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
 pub use camgrove_baichuan::{
-    Chime, Field, Login, Media, Moment, Patrol, Preset, Quality, Recordings, Turn, User, UserChange, VideoCodec,
-    decode_adpcm, is_uid,
+    Chime, Detector, Disk, Field, Login, MOTION, Media, Moment, Patrol, Plan, Preset, Quality, Recordings, Sizes, Turn,
+    User, UserChange, VideoCodec, Zone, decode_adpcm, is_uid,
 };
 pub use discover::discover;
 pub use fleet::Fleet;

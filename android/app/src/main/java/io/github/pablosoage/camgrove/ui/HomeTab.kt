@@ -91,9 +91,9 @@ private val ICONS = mapOf(
 @Composable
 fun HomeTab() {
     val info = Home.info
-    var group by rememberSaveable { mutableStateOf<String?>(null) }
-    val target = group?.takeIf { it in info.groups }?.let { Target.Group(it) } ?: Target.All
-    val cameras = info.cameras.filter { target !is Target.Group || it.id in info.groups.getValue(target.name) }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    val target = info.targets.firstOrNull { it.first.toString() == chosen }?.first ?: Target.All
+    val cameras = info.of(target)
     var asking by remember { mutableStateOf<String?>(null) }
 
     val owner = LocalLifecycleOwner.current
@@ -124,18 +124,18 @@ fun HomeTab() {
         whole("siren") { SirenButton(target) { asking = Actions.SIREN } }
         if (info.modes.isNotEmpty()) whole("modes") { Modes() }
         whole("switches") { Switches(target, cameras) { asking = it } }
-        if (info.groups.isNotEmpty()) {
+        if (info.targets.isNotEmpty()) {
             whole("groups") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                    FilterChip(group == null, { group = null }, { Text(stringResource(R.string.all)) })
-                    info.groups.keys.forEach { g -> FilterChip(group == g, { group = g }, { Text(g) }) }
+                    FilterChip(target == Target.All, { chosen = null }, { Text(stringResource(R.string.all)) })
+                    info.targets.forEach { (t, name) -> FilterChip(target == t, { chosen = t.toString() }, { Text(name) }) }
                 }
             }
         }
         if (cameras.count { it.online } > 1) {
             whole("wall") {
                 FilledTonalButton(
-                    { Navigation.go(Place.Wall((target as? Target.Group)?.name)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    { Navigation.go(Place.Wall(target)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) {
                     Icon(Icons.Rounded.GridView, null)
                     Spacer(Modifier.width(8.dp))
@@ -207,7 +207,7 @@ private fun SirenButton(target: Target, ask: () -> Unit) {
     ) {
         Icon(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, null, Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
-        val of = (target as? Target.Group)?.name
+        val of = Home.info.targets.firstOrNull { it.first == target }?.second
         Text(
             when {
                 sounding -> stringResource(R.string.stop_sirens)

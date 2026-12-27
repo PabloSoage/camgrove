@@ -199,6 +199,9 @@ fn target(ui: &mut Ui, id: &str, to: &mut Target, info: &HomeInfo) {
     ui.push_id(id, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(to, Target::All, t("all"));
+            for d in info.devices.iter().filter(|d| d.recorder && info.devices.len() > 1) {
+                ui.selectable_value(to, Target::Device(d.id.clone()), &d.name);
+            }
             for g in info.groups.keys() {
                 ui.selectable_value(to, Target::Group(g.clone()), g);
             }

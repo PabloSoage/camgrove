@@ -37,6 +37,8 @@ import io.github.pablosoage.camgrove.ui.AddCameraScreen
 import io.github.pablosoage.camgrove.ui.AlertModesScreen
 import io.github.pablosoage.camgrove.ui.AlertsTab
 import io.github.pablosoage.camgrove.ui.CameraSettingsScreen
+import io.github.pablosoage.camgrove.ui.DetectionScreen
+import io.github.pablosoage.camgrove.ui.DeviceScreen
 import io.github.pablosoage.camgrove.ui.DocumentScreen
 import io.github.pablosoage.camgrove.ui.DocumentsScreen
 import io.github.pablosoage.camgrove.ui.Confirm
@@ -130,10 +132,12 @@ private fun Screens() {
             // Except in the first one: whoever comes back finds it as it was.
             Place.Main -> kept.SaveableStateProvider("main") { Tabs() }
             is Place.Live -> LiveScreen(here.camera)
-            is Place.Wall -> WallScreen(here.group)
+            is Place.Wall -> WallScreen(here.target)
             is Place.Recorded -> RecordedScreen(here.camera, here.start, here.end)
             is Place.Recordings -> RecordingsScreen(here.camera)
             is Place.CameraSettings -> CameraSettingsScreen(here.camera)
+            is Place.Detection -> DetectionScreen(here.camera)
+            is Place.Device -> DeviceScreen(here.id)
             is Place.Users -> UsersScreen(here.device)
             is Place.Documents -> DocumentsScreen(here.camera)
             is Place.Document -> DocumentScreen(here.camera, here.name, here.canWrite)

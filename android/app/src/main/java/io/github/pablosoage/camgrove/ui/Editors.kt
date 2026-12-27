@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -86,7 +88,7 @@ fun GroupScreen(old: String?) = Page(old ?: stringResource(R.string.new_group)) 
 private fun TargetChips(target: Target, change: (Target) -> Unit) =
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
         FilterChip(target == Target.All, { change(Target.All) }, { Text(stringResource(R.string.all)) })
-        Home.info.groups.keys.forEach { g -> FilterChip(target == Target.Group(g), { change(Target.Group(g)) }, { Text(g) }) }
+        Home.info.targets.forEach { (t, name) -> FilterChip(target == t, { change(t) }, { Text(name) }) }
         val some = (target as? Target.These)?.cameras.orEmpty()
         Home.info.cameras.forEach { c ->
             FilterChip(c.id in some, {
@@ -197,6 +199,12 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
         }
     }
     Section {
+        Line(
+            stringResource(R.string.section_detection), icon = Icons.Rounded.CenterFocusStrong,
+            onClick = { Navigation.go(Place.Detection(camera)) },
+        )
+    }
+    Section {
         Actions.SWITCHES.forEach { a ->
             val on = Home.switches[camera]?.get(a) ?: return@forEach
             val detail = if (Home.lets(here.device, a)) null else stringResource(R.string.general_off)
@@ -207,54 +215,36 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     }
     Qualities(camera)
     if (settings == null) Text(stringResource(R.string.searching))
-    settings.orEmpty().groupBy { it.section }.forEach { (section, all) ->
+    // Those of the detectors have a page of their own.
+    settings.orEmpty().filter { it.section != "detector" }.groupBy { it.section }.forEach { (section, all) ->
         Section(stringResource(Names.section(section))) { all.forEach { s -> SettingLine(s) { set(s, it) } } }
     }
     Extras(camera, here.device)
     Health(camera)
-    var asked by remember { mutableStateOf<Pair<Int, () -> Unit>?>(null) }
-    fun maintain(what: String) = Home.scope.launch {
-        val problem = Home.ask(request("maintain", here.device, what)).problem
-        context.say(problem?.let { Names.problem(it) } ?: R.string.done)
-    }
-    Section(stringResource(R.string.section_access)) {
-        val anywhere = device?.anywhere == true
-        // Its only address may be its number: there is nothing to go back to.
-        val only = device?.host?.matches(Regex("[A-Z0-9]{16}")) == true
-        SwitchLine(stringResource(R.string.anywhere), anywhere, stringResource(R.string.anywhere_detail), enabled = !only) { on ->
-            Home.scope.launch {
-                Home.ask(request("anywhere", here.device, on)).problem?.let { context.say(Names.problem(it)) }
-                Home.refresh()
-            }
-        }
+    Section {
+        Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) })
         if (Home.info.mail) {
-            Line(stringResource(R.string.mail_here), detail = stringResource(R.string.mail_here_detail), onClick = {
-                asked = R.string.mail_here to {
+            var asked by remember { mutableStateOf(false) }
+            Line(stringResource(R.string.mail_here), detail = stringResource(R.string.mail_here_detail), onClick = { asked = true })
+            if (asked) {
+                val text = stringResource(R.string.mail_here)
+                Confirm("$text: ${here.name}?", text, { asked = false }) {
                     Home.scope.launch {
                         val problem = Home.ask(request("mail_here", camera)).problem
                         context.say(problem?.let { Names.problem(it) } ?: R.string.done)
                         Home.refresh()
                     }
                 }
-            })
-        }
-        Line(stringResource(R.string.users), onClick = { Navigation.go(Place.Users(here.device)) })
-    }
-    Section(device?.let { "${it.model} · ${it.firmware}" }) {
-        Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) })
-        Line(stringResource(R.string.set_clock), onClick = { maintain("set_clock") })
-        Line(stringResource(R.string.reboot), onClick = { asked = R.string.reboot to { maintain("reboot") } })
-        Line(stringResource(R.string.update_camera), onClick = { asked = R.string.update_camera to { maintain("update") } })
-        Line(stringResource(R.string.remove_camera), icon = Icons.Rounded.Delete, onClick = {
-            asked = R.string.remove_camera to {
-                Home.tell(request("remove_device", here.device))
-                Navigation.only(Place.Main)
             }
-        })
+        }
+        if (device?.recorder == true) {
+            Line(
+                stringResource(R.string.belongs, device.name), icon = Icons.Rounded.Dns,
+                onClick = { Navigation.go(Place.Device(device.id)) },
+            ) { Text(stringResource(R.string.manage)) }
+        }
     }
-    asked?.let { (text, what) ->
-        Confirm(stringResource(text) + ": " + (device?.name ?: here.name) + "?", stringResource(text), { asked = null }, what)
-    }
+    if (device != null && !device.recorder) Machine(device)
 }
 
 @Composable

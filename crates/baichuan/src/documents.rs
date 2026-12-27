@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::detection::{close_tables, open_tables};
 use crate::xml::{self, Element};
 use crate::{Camera, Error, cmd};
 
@@ -164,6 +165,7 @@ impl Camera {
     pub async fn document(&self, channel: u8, name: &str) -> Result<Vec<Field>, Error> {
         let known = DOCUMENTS.iter().find(|d| d.name == name).ok_or(Error::Unsupported)?;
         let mut document = self.ask(known.get, (!known.device).then_some(channel), &known.question()).await?;
+        open_tables(&mut document);
         let mut fields = Vec::new();
         visit(&mut document, "", &mut |path, value| {
             fields.push(Field { path: path.to_owned(), value: value.clone() });
@@ -177,9 +179,12 @@ impl Camera {
         let set = known.set.ok_or(Error::Unsupported)?;
         let channel = (!known.device).then_some(channel);
         let mut document = self.ask(known.get, channel, &known.question()).await?;
-        if fields.iter().any(|f| f.value.len() > 4096 || f.value.contains('\0')) || !put(&mut document, fields) {
+        let before = document.clone();
+        // The squares of a zone are many.
+        if fields.iter().any(|f| f.value.len() > 1 << 16 || f.value.contains('\0')) || !put(&mut document, fields) {
             return Err(Error::Unsupported);
         }
+        close_tables(&mut document, &before);
         // The zones and lines say what is being done with them.
         document.set("op", "modify");
         self.ask(set, channel, &document.document()).await.map(drop)

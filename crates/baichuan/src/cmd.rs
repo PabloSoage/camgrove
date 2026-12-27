@@ -75,3 +75,5 @@ pub const ABILITIES: u32 = 199;
 pub const RECORD_NOW: u32 = 587;
 pub const PORTS: u32 = 37;
 pub const SET_PORTS: u32 = 36;
+pub const FORMAT: u32 = 103;
+pub const TRY_EMAIL: u32 = 141;

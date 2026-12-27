@@ -5,7 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use camgrove_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
-use camgrove_baichuan::{Chime, Error, Field, Login, Patrol, Preset, Quality, Recordings, Turn, User, UserChange};
+use camgrove_baichuan::{
+    Chime, Detector, Disk, Error, Field, Login, Patrol, Plan, Preset, Quality, Recordings, Turn, User, UserChange,
+};
 use serde::{Deserialize, Serialize};
 
 /// One camera: the device it is in, and its channel there. It is written `device/channel`.
@@ -119,6 +121,8 @@ impl From<Error> for Problem {
 pub enum Target {
     /// All but those always left out of this.
     All,
+    /// Those of a recorder, but those always left out of this.
+    Device(String),
     /// Those of a group, but those always left out of this.
     Group(String),
     /// These, whatever they are.
@@ -308,6 +312,27 @@ pub enum Request {
         /// To which.
         to: Target,
     },
+    /// What a camera looks for, and how. Answers [`Response::Detectors`].
+    Detectors(CameraId),
+    /// Changes how it looks for one thing.
+    SetDetector(CameraId, Detector),
+    /// When it records, warns and sounds. Answers [`Response::Plans`].
+    Plans(CameraId),
+    /// Changes one of those.
+    SetPlan(CameraId, Plan),
+    /// Has others look as one does: how much it takes, and when they do something. Not where: each sees another place.
+    /// Answers [`Response::Done`].
+    CopyDetection(CameraId, Target),
+    /// The disks of a device, or its card. Answers [`Response::Disks`].
+    Disks(String),
+    /// Gives one its format: what was recorded is lost.
+    Format(String, u32),
+    /// Has a device send an e-mail now, to know whether they arrive.
+    TryEmail(String),
+    /// Another name for a device.
+    Rename(String, String),
+    /// Forgets a camera of a recorder, or has it back. The recorder goes on with it.
+    Hide(CameraId, bool),
     /// Lets the cameras of a device do something, or none of them. What each has stays as it was.
     SetGeneral(String, Action, bool),
 }
@@ -368,6 +393,12 @@ pub enum Response {
     Patrols(Vec<Patrol>),
     /// Whether it has another lens.
     SecondLens(bool),
+    /// How a camera looks for each thing.
+    Detectors(Vec<Detector>),
+    /// When it does something about each.
+    Plans(Vec<Plan>),
+    /// The disks.
+    Disks(Vec<Disk>),
     /// Who can enter.
     Users(Vec<User>),
     /// What each device lets its cameras do. Those without such switches are not there.
@@ -460,6 +491,10 @@ pub struct DeviceInfo {
     pub model: String,
     /// The version of its program.
     pub firmware: String,
+    /// Whether it is a recorder, with the cameras of others.
+    pub recorder: bool,
+    /// The channels whose cameras are not wanted here, and their names.
+    pub hidden: Vec<(u8, String)>,
     /// Whether it is also reached through the servers of its maker.
     pub anywhere: bool,
     /// What is wrong with it, if anything.

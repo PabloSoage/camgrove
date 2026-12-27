@@ -48,6 +48,7 @@ struct LiveView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 12) { buttons }.padding(.horizontal)
                 movement
                 NavigationLink(t("recordings")) { RecordingsView(camera: camera) }.buttonStyle(.bordered)
+                NavigationLink(t("section_detection")) { DetectionScreen(camera: camera) }.buttonStyle(.bordered)
             }
             .padding(.bottom)
         }

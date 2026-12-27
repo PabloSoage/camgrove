@@ -17,7 +17,7 @@ use crate::crypt::{self, SessionKey};
 use crate::frame::{self, CLASS_LEGACY, CLASS_MODERN, Header, Message};
 use crate::media::{Media, Parser};
 use crate::xml::{self, Element};
-use crate::{Error, cmd, far, udp};
+use crate::{Channel, Error, cmd, far, udp};
 
 const CONNECT: Duration = Duration::from_secs(8);
 /// How long to wait for TCP before trying UDP too.
@@ -25,13 +25,15 @@ const LATE: Duration = Duration::from_millis(1500);
 /// How long to look for a camera in this network before asking outside.
 const NEAR: Duration = Duration::from_millis(1200);
 const ANSWER: Duration = Duration::from_secs(12);
+/// The same for what takes long: a disk to be formatted, or an e-mail to be sent.
+const LONG: Duration = Duration::from_secs(60);
 /// The camera closes connections that say nothing for a minute.
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
 /// The device itself, and not one of its channels.
 const DEVICE: u8 = 250;
 const PUSHES: u8 = 251;
 /// How long to wait for a recorder to say what channels it uses.
-const VACANT: Duration = Duration::from_secs(2);
+const CHANNELS: Duration = Duration::from_secs(2);
 /// Pictures waiting to be drawn before starting to leave some out: about two seconds.
 const WAITING: usize = 60;
 const MAX_PICTURE: usize = 16 << 20;
@@ -159,8 +161,8 @@ struct Shared {
     closed: AtomicBool,
     events: broadcast::Sender<Event>,
     names: Mutex<HashMap<u8, String>>,
-    /// The channels of a recorder where there is no camera, once it says them.
-    vacant: watch::Sender<Option<Vec<u8>>>,
+    /// The channels of a recorder, once it says them.
+    channels: watch::Sender<Option<Vec<Channel>>>,
     gone: watch::Sender<bool>,
     /// Whoever watches may have stopped to look: silence does not mean that the camera is gone.
     patient: AtomicBool,
@@ -396,7 +398,7 @@ impl Camera {
             closed: AtomicBool::new(false),
             events: broadcast::channel(256).0,
             names: Mutex::default(),
-            vacant: watch::channel(None).0,
+            channels: watch::channel(None).0,
             gone: watch::channel(false).0,
             patient: AtomicBool::new(false),
             stops: Mutex::default(),
@@ -502,14 +504,21 @@ impl Camera {
         name
     }
 
-    /// The channels of a recorder that have no camera. It says them by itself, a little after entering.
-    pub async fn vacant(&self) -> Vec<u8> {
+    /// The places of a recorder: those that have a camera, and whether it is connected. A camera alone is one. It
+    /// says them by itself, a little after entering.
+    pub async fn channels(&self) -> Vec<Channel> {
+        let all = |online| (0..self.device.channels).map(|number| Channel { number, taken: true, online }).collect();
         if !self.device.recorder {
-            return Vec::new();
+            return all(true);
         }
-        let mut told = self.shared.vacant.subscribe();
-        let told = timeout(VACANT, told.wait_for(Option::is_some)).await;
-        told.ok().and_then(|t| t.ok()?.clone()).unwrap_or_default()
+        let mut told = self.shared.channels.subscribe();
+        let told = timeout(CHANNELS, told.wait_for(Option::is_some)).await;
+        told.ok().and_then(|t| t.ok()?.clone()).unwrap_or_else(|| all(true))
+    }
+
+    /// Wakes up when some camera of a recorder comes, goes or gets another name.
+    pub fn channels_news(&self) -> watch::Receiver<Option<Vec<Channel>>> {
+        self.shared.channels.subscribe()
     }
 
     /// A photo of now, as JPEG.
@@ -691,7 +700,8 @@ impl Shared {
             self.write.lock().await.write_all(&out).await?;
             from.await.map_err(|_| Error::Connection("it was lost".into()))?
         };
-        timeout(ANSWER, asked).await.map_err(|_| Error::Timeout)?
+        let wait = if matches!(cmd, cmd::TRY_EMAIL | cmd::FORMAT) { ANSWER.max(LONG) } else { ANSWER };
+        timeout(wait, asked).await.map_err(|_| Error::Timeout)?
     }
 
     fn document(&self, m: &Message) -> Result<Element, Error> {
@@ -800,8 +810,22 @@ impl Shared {
                         names.insert(channel, name.to_owned());
                     }
                 }
-                let none = document.all("ChannelInfo").into_iter().filter(|c| c.get("state") == Some("none"));
-                self.vacant.send_replace(Some(none.filter_map(|c| c.number("channelId")).collect()));
+                drop(names);
+                let channel = |c: &Element| {
+                    let state = c.get("state").unwrap_or_default();
+                    // Those with a battery that sleep are there.
+                    let online = state == "connect" || c.get("loginState") == Some("standby");
+                    let (taken, online) = (state != "none", online);
+                    Some(Channel { number: c.number("channelId")?, taken, online })
+                };
+                let now: Vec<_> = document.all("ChannelInfo").into_iter().filter_map(channel).collect();
+                // Later only those that change may come.
+                self.channels.send_modify(|all| {
+                    let all = all.get_or_insert_default();
+                    all.retain(|c| now.iter().all(|n| n.number != c.number));
+                    all.extend(now);
+                    all.sort_by_key(|c| c.number);
+                });
             }
             _ => {}
         }

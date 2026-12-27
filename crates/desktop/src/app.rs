@@ -1,5 +1,7 @@
 //! The window: what it knows, what it asks for, and which page is seen.
 
+mod detect;
+mod device;
 mod frame;
 mod past;
 mod set;
@@ -41,6 +43,9 @@ enum Page {
     /// Where a device is entered for the first time.
     Enter,
     Camera(CameraId),
+    Detection(CameraId),
+    /// A recorder, by its name in the store.
+    Device(String),
 }
 
 /// What is known of the camera whose page is open.
@@ -61,6 +66,8 @@ struct About {
     recording: Option<Instant>,
     extras: Extras,
     looking: bool,
+    detection: detect::Detection,
+    machine: device::Machine,
 }
 
 /// What is known of newer versions of this program.
@@ -103,7 +110,8 @@ pub struct App {
     alerts: Vec<Alert>,
     photos: HashMap<u64, Option<egui::TextureHandle>>,
     page: Page,
-    group: Option<String>,
+    /// Which of them are seen.
+    seen: Target,
     views: Vec<View>,
     /// Those that are not seen any more, and still have something in the graphics card.
     old: Vec<Arc<std::sync::Mutex<Canvas>>>,
@@ -231,7 +239,7 @@ impl App {
             alerts: Vec::new(),
             photos: HashMap::new(),
             page: Page::All,
-            group: None,
+            seen: Target::All,
             views: Vec::new(),
             old: Vec::new(),
             about: About::default(),
@@ -431,14 +439,29 @@ impl App {
         self.info.cameras.iter().find(|c| c.id == *id).map_or_else(|| id.to_string(), |c| c.name.clone())
     }
 
+    /// What is seen, if it is still there.
     fn target(&self) -> Target {
-        self.group.clone().filter(|g| self.info.groups.contains_key(g)).map_or(Target::All, Target::Group)
+        let there = match &self.seen {
+            Target::Device(d) => self.info.devices.iter().any(|x| x.id == *d),
+            Target::Group(g) => self.info.groups.contains_key(g),
+            _ => true,
+        };
+        if there { self.seen.clone() } else { Target::All }
     }
 
     fn shown(&self) -> Vec<CameraId> {
-        let group = self.group.as_ref().and_then(|g| self.info.groups.get(g));
-        let all = self.info.cameras.iter().map(|c| c.id.clone());
-        all.filter(|id| group.is_none_or(|g| g.contains(id))).collect()
+        let target = self.target();
+        self.info.cameras.iter().map(|c| c.id.clone()).filter(|id| self.is_of(&target, id)).collect()
+    }
+
+    /// Asks for something of the page that is open. The answer is of no use if there is another one by then.
+    fn fetch(&self, request: Request, then: impl FnOnce(&mut Self, Response) + Send + 'static) {
+        let page = self.page.clone();
+        self.ask(request, move |app, r| {
+            if app.page == page {
+                then(app, r);
+            }
+        });
     }
 
     fn go(&mut self, page: Page) {
@@ -447,85 +470,81 @@ impl App {
         }
         self.about = About::default();
         self.voice = None;
-        let camera = match &page {
-            Page::Live(c) | Page::Camera(c) | Page::Recordings(c) => Some(c.clone()),
-            _ => None,
-        };
         self.page = page;
-        let Some(c) = camera else { return };
-        // The answer may come when another page is open.
-        let still = |app: &Self, c: &CameraId| matches!(&app.page, Page::Live(x) | Page::Camera(x) if x == c);
-        match self.page {
+        match self.page.clone() {
             Page::Recordings(_) => self.look_month(),
-            Page::Live(_) => {
-                let id = c.clone();
-                self.ask(Request::Presets(c.clone()), move |app, r| match r {
-                    Response::Presets(p) if still(app, &id) => app.about.presets = p,
-                    _ => {}
-                });
-                let id = c.clone();
-                self.ask(Request::Patrols(c.clone()), move |app, r| match r {
-                    Response::Patrols(p) if still(app, &id) => app.about.patrols = p,
-                    _ => {}
-                });
-                let id = c.clone();
-                self.ask(Request::SecondLens(c.clone()), move |app, r| match r {
-                    Response::SecondLens(x) if still(app, &id) => app.about.lenses.0 = x,
-                    _ => {}
-                });
-                self.ask(Request::Replies(c.clone()), move |app, r| match r {
-                    Response::Replies(x) if still(app, &c) => app.about.replies = x,
-                    _ => {}
-                });
+            Page::Detection(c) => {
+                self.look_detection(&c);
+                self.look_picture(&c);
             }
-            Page::Camera(_) => {
-                self.look_users(&c);
-                let id = c.clone();
-                self.ask(Request::Chimes(c.clone()), move |app, r| match r {
-                    Response::Chimes(x) if still(app, &id) => app.about.extras.chimes = x,
-                    _ => {}
-                });
-                let id = c.clone();
-                self.ask(Request::WatchPoint(c.clone()), move |app, r| match r {
-                    Response::WatchPoint(on, s) if still(app, &id) => app.about.extras.watch = Some((on, s)),
-                    _ => {}
-                });
-                let id = c.clone();
-                self.ask(Request::Scenes(c.device.clone()), move |app, r| match r {
-                    Response::Scenes(now, all) if still(app, &id) => app.about.extras.scenes = Some((now, all)),
-                    _ => {}
-                });
-                let id = c.clone();
-                self.ask(Request::Settings(c.clone()), move |app, r| {
-                    app.heard(&r);
-                    if still(app, &id) {
-                        app.about.settings = Some(if let Response::Settings(s) = r { s } else { Vec::new() });
+            Page::Device(d) => self.look_machine(&d),
+            Page::Live(c) => {
+                self.fetch(Request::Presets(c.clone()), |app, r| {
+                    if let Response::Presets(p) = r {
+                        app.about.presets = p;
                     }
                 });
-                let id = c.clone();
-                self.ask(Request::Encodings(c.clone()), move |app, r| match r {
-                    Response::Encodings(e) if still(app, &id) => app.about.encodings = Some(e),
-                    _ => {}
+                self.fetch(Request::Patrols(c.clone()), |app, r| {
+                    if let Response::Patrols(p) = r {
+                        app.about.patrols = p;
+                    }
                 });
-                let id = c.clone();
-                self.ask(Request::Qualities(c.clone()), move |app, r| match r {
-                    Response::Qualities(q) if still(app, &id) => app.about.qualities = q,
-                    _ => {}
+                self.fetch(Request::SecondLens(c.clone()), |app, r| {
+                    if let Response::SecondLens(x) = r {
+                        app.about.lenses.0 = x;
+                    }
                 });
-                self.ask(Request::Health(c.clone()), move |app, r| match r {
-                    Response::Health(h) if still(app, &c) => app.about.health = Some(h),
-                    _ => {}
+                self.fetch(Request::Replies(c), |app, r| {
+                    if let Response::Replies(x) = r {
+                        app.about.replies = x;
+                    }
                 });
             }
+            Page::Camera(c) => self.look_camera(c),
             _ => {}
         }
     }
 
-    fn look_users(&self, c: &CameraId) {
-        let id = c.clone();
-        self.ask(Request::Users(c.device.clone()), move |app, r| match r {
-            Response::Users(u) if app.page == Page::Camera(id) => app.about.extras.users = Some(u),
-            _ => {}
+    fn look_camera(&mut self, c: CameraId) {
+        if !self.info.devices.iter().any(|d| d.id == c.device && d.recorder) {
+            self.look_machine(&c.device);
+        }
+        self.fetch(Request::Chimes(c.clone()), |app, r| {
+            if let Response::Chimes(x) = r {
+                app.about.extras.chimes = x;
+            }
+        });
+        self.fetch(Request::WatchPoint(c.clone()), |app, r| {
+            if let Response::WatchPoint(on, s) = r {
+                app.about.extras.watch = Some((on, s));
+            }
+        });
+        self.fetch(Request::Settings(c.clone()), |app, r| {
+            app.heard(&r);
+            app.about.settings = Some(if let Response::Settings(s) = r { s } else { Vec::new() });
+        });
+        self.fetch(Request::Encodings(c.clone()), |app, r| {
+            if let Response::Encodings(e) = r {
+                app.about.encodings = Some(e);
+            }
+        });
+        self.fetch(Request::Qualities(c.clone()), |app, r| {
+            if let Response::Qualities(q) = r {
+                app.about.qualities = q;
+            }
+        });
+        self.fetch(Request::Health(c), |app, r| {
+            if let Response::Health(h) = r {
+                app.about.health = Some(h);
+            }
+        });
+    }
+
+    fn look_users(&self, device: &str) {
+        self.fetch(Request::Users(device.to_owned()), |app, r| {
+            if let Response::Users(u) = r {
+                app.about.extras.users = Some(u);
+            }
         });
     }
 
@@ -615,6 +634,8 @@ impl eframe::App for App {
             Page::Settings => self.settings(ui),
             Page::Enter => self.enter(ui),
             Page::Camera(id) => self.camera(ui, &id),
+            Page::Detection(id) => self.detection(ui, &id),
+            Page::Device(id) => self.device(ui, &id),
         });
         self.which_sirens(ui);
         self.message(ui);
