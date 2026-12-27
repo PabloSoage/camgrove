@@ -9,6 +9,8 @@ mod live;
 mod paint;
 mod rules;
 mod sound;
+#[cfg(test)]
+mod tests;
 mod text;
 mod update;
 
@@ -28,5 +30,11 @@ fn main() -> eframe::Result {
             .with_min_inner_size([720.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("Camgrove", options, Box::new(|c| Ok(Box::new(app::App::new(&c.egui_ctx)?))))
+    let open = |window: &egui::Context| {
+        let app = app::App::new(window, keep::store()?, sound::microphone)?;
+        // Without a word if it cannot be: not every home has internet.
+        app.look_for_updates(false);
+        Ok(Box::new(app) as Box<dyn eframe::App>)
+    };
+    eframe::run_native("Camgrove", options, Box::new(move |c| open(&c.egui_ctx)))
 }

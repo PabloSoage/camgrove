@@ -1,0 +1,186 @@
+//! The window, used as a person does: what is pressed is found by its text, and what the camera was told is
+//! seen in a camera that is not one.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use camgrove_core::baichuan::mock::{Mock, Model};
+use camgrove_core::{Fleet, Home, Hub, Login, Request, Response, Store};
+use eframe::egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use tokio::runtime::Runtime;
+
+use crate::app::App;
+use crate::text::{t, word};
+
+struct Trial {
+    window: Harness<'static, App>,
+    mock: Mock,
+    runtime: Runtime,
+    folder: PathBuf,
+}
+
+impl Drop for Trial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// A microphone where somebody says something short.
+fn microphone(_: u32, mut voice: crate::sound::Voice) -> Option<crate::sound::Microphone> {
+    voice(vec![7; 1024]);
+    Some(Box::new(()))
+}
+
+impl Trial {
+    fn new(name: &str) -> Self {
+        // The pictures of this camera are not real, and FFmpeg would say it of each one.
+        // SAFETY: only a number is changed.
+        unsafe { ffmpeg_sys_next::av_log_set_level(ffmpeg_sys_next::AV_LOG_QUIET) };
+        let runtime = Runtime::new().unwrap();
+        let mock = runtime.block_on(Mock::start("127.0.0.1:0", Model::default())).unwrap();
+        let folder = std::env::temp_dir().join(format!("camgrove-window-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let store = Store::new(folder.join("app"), None);
+        let window = Harness::builder()
+            .with_size([1280.0, 2400.0])
+            .build_eframe(move |c| App::new(&c.egui_ctx, store, microphone).unwrap());
+        Self { window, mock, runtime, folder }
+    }
+
+    fn login(&self) -> Login {
+        Login { host: "127.0.0.1".into(), port: self.mock.port, user: "admin".into(), password: "secret".into() }
+    }
+
+    /// A camera added by hand would go to the port of real ones.
+    fn with_camera(name: &str) -> Self {
+        let trial = Self::new(name);
+        let store = Store::new(trial.folder.join("app"), None);
+        let login = trial.login();
+        trial.runtime.block_on(async {
+            let home = Home::open(store.clone()).unwrap();
+            assert!(matches!(home.ask(Request::AddDevice(login)).await, Response::Ok));
+        });
+        let window = Harness::builder()
+            .with_size([1280.0, 2400.0])
+            .build_eframe(move |c| App::new(&c.egui_ctx, store, microphone).unwrap());
+        Self::swap(trial, window)
+    }
+
+    fn swap(mut trial: Self, window: Harness<'static, App>) -> Self {
+        trial.window = window;
+        trial.until(|w| w.query_by_label("Mock").is_some());
+        trial
+    }
+
+    #[track_caller]
+    fn until(&mut self, mut good: impl FnMut(&Harness<'static, App>) -> bool) {
+        let start = Instant::now();
+        while !good(&self.window) {
+            assert!(start.elapsed() < Duration::from_secs(15), "it did not happen. There is: {:?}", self.texts());
+            std::thread::sleep(Duration::from_millis(20));
+            self.window.step();
+        }
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.window
+            .root()
+            .children_recursive()
+            .filter_map(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value()))
+            .collect()
+    }
+
+    /// Waits for a text, and presses it.
+    #[track_caller]
+    fn press(&mut self, text: &str) {
+        self.until(|w| w.query_all_by_label(text).next().is_some());
+        self.window.query_all_by_label(text).next().unwrap().click();
+        self.window.step();
+        self.window.step();
+    }
+
+    /// Waits for the camera to be told something.
+    #[track_caller]
+    fn told(&mut self, what: &str) {
+        let start = Instant::now();
+        while !self.mock.asked().iter().any(|(_, body)| body.contains(what)) {
+            assert!(start.elapsed() < Duration::from_secs(15), "nobody said {what:?}: {:?}", self.texts());
+            std::thread::sleep(Duration::from_millis(20));
+            self.window.step();
+        }
+    }
+}
+
+#[test]
+fn the_siren_the_voice_and_the_rounds() {
+    let mut trial = Trial::with_camera("camera");
+    trial.press(t("siren_all"));
+    trial.press(t("sound_siren"));
+    trial.told("<onOff>1");
+    trial.press(t("stop_sirens"));
+
+    trial.press("Mock");
+    trial.press(t("talk"));
+    trial.until(|w| w.query_by_label(t("talking")).is_some());
+    let start = Instant::now();
+    while trial.mock.heard().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(5), "nobody heard it");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    trial.press(t("talking"));
+
+    trial.press(t("record_there"));
+    trial.told("<manualRec");
+    let start = Instant::now();
+    while !trial.texts().iter().any(|x| x.starts_with('⟳')) {
+        assert!(start.elapsed() < Duration::from_secs(5), "there are no rounds: {:?}", trial.texts());
+        std::thread::sleep(Duration::from_millis(20));
+        trial.window.step();
+    }
+    let round = trial.texts().into_iter().find(|x| x.starts_with('⟳')).unwrap();
+    trial.press(&round);
+    trial.told("Patrol</command>");
+
+    trial.press(t("settings"));
+    trial.until(|w| w.query_by_label(t("users")).is_some() || w.query_by_label(t("add_camera")).is_some());
+}
+
+#[test]
+fn an_alert_is_seen() {
+    let mut trial = Trial::with_camera("alert");
+    trial.press(t("alerts"));
+    trial.until(|w| w.query_by_label(t("no_alerts")).is_some());
+    trial.mock.see(0, "MD", "people");
+    let people = word("seen", "people");
+    trial.until(|w| w.query_all_by_label_contains(&people).next().is_some());
+}
+
+#[test]
+fn a_hub_with_its_link() {
+    let mut trial = Trial::new("hub");
+    let login = trial.login();
+    let store = Store::new(trial.folder.join("hub"), None);
+    let link = trial.runtime.block_on(async {
+        let fleet = Fleet::start(store).unwrap();
+        assert!(matches!(fleet.ask(Request::AddDevice(login)).await, Response::Ok));
+        let hub = Hub::bind(fleet, "127.0.0.1:0").await.unwrap();
+        let link = hub.pair("Window", &format!("127.0.0.1:{}", hub.port().unwrap())).unwrap();
+        tokio::spawn(hub.serve());
+        link.to_string()
+    });
+    trial.press(t("settings"));
+    trial.until(|w| w.query_by_label(t("use_a_hub")).is_some());
+    let place = trial.window.query_all_by_role(Role::PasswordInput).last().unwrap();
+    place.focus();
+    trial.window.step();
+    trial.window.query_all_by_role(Role::PasswordInput).last().unwrap().type_text(&link);
+    trial.window.step();
+    trial.press(t("use_a_hub"));
+    trial.until(|w| w.query_by_label(t("hub_leave")).is_some());
+    trial.press("Mock");
+    trial.press(t("talk"));
+    trial.until(|w| w.query_by_label(t("talking")).is_some());
+    trial.press(t("settings"));
+}

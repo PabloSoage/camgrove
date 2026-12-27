@@ -17,8 +17,9 @@ use crate::advanced::{self, Extras};
 use crate::live::{Source, View};
 use crate::paint::{self, Canvas};
 use crate::rules::Rules;
+use crate::sound::{Microphone, Voice};
 use crate::text::{t, with, word};
-use crate::{keep, sound, update};
+use crate::update;
 
 const RED: Color32 = Color32::from_rgb(0xb3, 0x26, 0x1e);
 pub const SWITCHES: [Action; 3] = [Action::Email, Action::SirenOnAlarm, Action::Recording];
@@ -105,13 +106,9 @@ pub struct App {
     naming: String,
     chosen: Vec<CameraId>,
     rules: Rules,
-    voice: Option<(CameraId, sound_stream::Microphone)>,
+    voice: Option<(CameraId, Microphone)>,
+    microphone: fn(u32, Voice) -> Option<Microphone>,
     newer: Newer,
-}
-
-/// The microphone cannot go to another thread, and does not need to.
-mod sound_stream {
-    pub type Microphone = Box<dyn std::any::Any>;
 }
 
 fn problem_text(p: Problem) -> String {
@@ -190,7 +187,11 @@ fn file(name: &str, kind: &str) -> PathBuf {
 }
 
 impl App {
-    pub fn new(window: &egui::Context) -> std::io::Result<Self> {
+    pub fn new(
+        window: &egui::Context,
+        store: Store,
+        microphone: fn(u32, Voice) -> Option<Microphone>,
+    ) -> std::io::Result<Self> {
         let mut style = egui::Style::default();
         style.spacing.item_spacing = Vec2::new(10.0, 8.0);
         style.spacing.button_padding = Vec2::new(12.0, 7.0);
@@ -206,7 +207,6 @@ impl App {
         window.set_style_of(egui::Theme::Light, egui::Style { visuals: egui::Visuals::light(), ..style });
         let mut runtime = tokio::runtime::Builder::new_multi_thread();
         let runtime = Arc::new(runtime.worker_threads(2).enable_all().build()?);
-        let store = keep::store()?;
         let home = {
             let _in = runtime.enter();
             Home::open(store.clone())?
@@ -246,12 +246,11 @@ impl App {
             chosen: Vec::new(),
             rules: Rules::default(),
             voice: None,
+            microphone,
             newer: Newer::Nothing,
         };
         app.listen();
         app.refresh();
-        // Without a word if it cannot be: not every home has internet.
-        app.look_for_updates(false);
         Ok(app)
     }
 
@@ -357,7 +356,7 @@ impl App {
         });
     }
 
-    fn look_for_updates(&self, asked: bool) {
+    pub fn look_for_updates(&self, asked: bool) {
         self.wait(
             |_| update::check(),
             move |app, found| {
@@ -914,9 +913,9 @@ impl App {
             let _ = say.send(Box::new(move |app| match talking {
                 Ok(talking) if app.page == Page::Live(id.clone()) => {
                     let voice = talking.voice;
-                    let microphone = sound::microphone(talking.rate, move |said| drop(voice.try_send(said)));
+                    let microphone = (app.microphone)(talking.rate, Box::new(move |said| drop(voice.try_send(said))));
                     match microphone {
-                        Some(m) => app.voice = Some((id, Box::new(m))),
+                        Some(m) => app.voice = Some((id, m)),
                         None => app.tell(t("cannot_talk").to_owned()),
                     }
                 }

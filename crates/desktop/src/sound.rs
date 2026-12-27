@@ -96,8 +96,13 @@ impl Sound {
     }
 }
 
+/// Who takes what is said.
+pub type Voice = Box<dyn FnMut(Vec<i16>) + Send>;
+/// A microphone that hears until it is dropped. It cannot go to another thread, and does not need to.
+pub type Microphone = Box<dyn std::any::Any>;
+
 /// The microphone, as `voice` wants it: one channel of these samples per second. It ends when it is dropped.
-pub fn microphone(rate: u32, mut voice: impl FnMut(Vec<i16>) + Send + 'static) -> Option<cpal::Stream> {
+pub fn microphone(rate: u32, mut voice: Voice) -> Option<Microphone> {
     let device = cpal::default_host().default_input_device()?;
     let config = device.default_input_config().ok()?;
     let (from, channels) = (config.sample_rate(), usize::from(config.channels()).max(1));
@@ -119,7 +124,7 @@ pub fn microphone(rate: u32, mut voice: impl FnMut(Vec<i16>) + Send + 'static) -
         )
         .ok()?;
     stream.play().ok()?;
-    Some(stream)
+    Some(Box::new(stream))
 }
 
 #[cfg(test)]
