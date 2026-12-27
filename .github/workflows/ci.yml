@@ -189,7 +189,8 @@ jobs:
       - name: Use it in a simulator
         run: |
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=15 -t 10 -c:v libx264 -g 30 -pix_fmt yuv420p v.h264
-          DEMO="--video $PWD/v.h264" ios/check.sh build/check
+          ffmpeg -loglevel error -i v.h264 -frames:v 1 p.jpg
+          DEMO="--video $PWD/v.h264 --size 1280x720 --photo $PWD/p.jpg" ios/check.sh build/check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

@@ -10,6 +10,14 @@ final class WalkTests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: to)
     }
 
+    /// What there was when something was not as it should.
+    override func record(_ issue: XCTIssue) {
+        shot("9-problem")
+        let folder = ProcessInfo.processInfo.environment["CHECK_DIR"] ?? NSTemporaryDirectory()
+        try? app.debugDescription.write(toFile: folder + "/9-problem.txt", atomically: true, encoding: .utf8)
+        super.record(issue)
+    }
+
     private func type(_ text: String, in field: XCUIElement) {
         XCTAssert(field.waitForExistence(timeout: 20))
         field.tap()
