@@ -16,7 +16,8 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "no recipe for this computer" >&2; exit 1 ;;
 esac
 
-tool=target/vcpkg-tool
+# Not in target: what keeps it between the runs of CI only keeps what is of cargo.
+tool=.vcpkg/tool
 baseline="$(sed -nE 's/.*"builtin-baseline": "([0-9a-f]+)".*/\1/p' vcpkg.json)"
 if [ "$(git -C "$tool" rev-parse HEAD 2>/dev/null)" != "$baseline" ] || [ ! -x "$tool/vcpkg" ]; then
   mkdir -p "$tool"
@@ -25,8 +26,8 @@ if [ "$(git -C "$tool" rev-parse HEAD 2>/dev/null)" != "$baseline" ] || [ ! -x "
   git -C "$tool" checkout -q FETCH_HEAD
   "$tool/bootstrap-vcpkg.sh" -disableMetrics
 fi
-VCPKG_ROOT="$PWD/$tool" "$tool/vcpkg" install --overlay-ports=scripts/vcpkg --triplet "$triplet" --x-manifest-root="$PWD" --x-install-root="$PWD/target/vcpkg"
-export FFMPEG_DIR="$PWD/target/vcpkg/$triplet"
+VCPKG_ROOT="$PWD/$tool" "$tool/vcpkg" install --overlay-ports=scripts/vcpkg --triplet "$triplet" --x-manifest-root="$PWD" --x-install-root="$PWD/.vcpkg/installed"
+export FFMPEG_DIR="$PWD/.vcpkg/installed/$triplet"
 
 what="${1:-}"
 case "$what" in

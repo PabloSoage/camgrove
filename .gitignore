@@ -1,4 +1,5 @@
 /target
+/.vcpkg
 /android/.gradle
 /android/.kotlin
 /android/.idea

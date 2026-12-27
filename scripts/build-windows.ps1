@@ -24,7 +24,7 @@ function Find-Vcpkg {
     throw 'vcpkg not found: add the "vcpkg package manager" component to Visual Studio, or set VCPKG_ROOT'
 }
 
-$root = "$repo\target\vcpkg"
+$root = "$repo\.vcpkg\installed"
 & (Find-Vcpkg) install --triplet $triplet --x-manifest-root=$repo --x-install-root=$root
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $env:FFMPEG_DIR = "$root\$triplet"
