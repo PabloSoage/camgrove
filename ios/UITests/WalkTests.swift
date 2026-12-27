@@ -37,7 +37,16 @@ final class WalkTests: XCTestCase {
 
         let card = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '/0'")).firstMatch
         XCTAssert(card.waitForExistence(timeout: 30))
-        sleep(3)
+        // The phone offers to keep the password, over the app and in another program.
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<10 {
+            if let no = [phone, app].map({ $0.buttons["Not Now"].firstMatch }).first(where: \.exists) {
+                no.tap()
+                break
+            }
+            sleep(1)
+        }
+        sleep(2)
         shot("2-cameras")
         card.tap()
         let measured = app.staticTexts["measured"]
