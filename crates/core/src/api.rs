@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use camgrove_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
-use camgrove_baichuan::{Chime, Error, Field, Login, Preset, Quality, Recordings, Turn};
+use camgrove_baichuan::{Chime, Error, Field, Login, Patrol, Preset, Quality, Recordings, Turn, User, UserChange};
 use serde::{Deserialize, Serialize};
 
 /// One camera: the device it is in, and its channel there. It is written `device/channel`.
@@ -272,6 +272,22 @@ pub enum Request {
         /// To where it looks now. If not, to the point it had.
         here: bool,
     },
+    /// The rounds that a camera has ready. Answers [`Response::Patrols`].
+    Patrols(CameraId),
+    /// Starts one of them, or stops it.
+    Patrol(CameraId, u8, bool),
+    /// Records in the card or disk of the camera for these seconds. Zero stops it.
+    RecordNow(CameraId, u32),
+    /// Whether it has another lens with its own video. Answers [`Response::SecondLens`].
+    SecondLens(CameraId),
+    /// Who can enter a device. Answers [`Response::Users`].
+    Users(String),
+    /// Changes who can.
+    ChangeUser(String, UserChange),
+    /// Whether to reach a device through the servers of its maker when it is not at its address.
+    Anywhere(String, bool),
+    /// Tells a camera to send its e-mails to the hub, instead of where it did.
+    MailHere(CameraId),
 }
 
 /// The answer to a [`Request`].
@@ -326,6 +342,12 @@ pub enum Response {
     Scenes(Option<u32>, Vec<(u32, String)>),
     /// Whether it goes back by itself, and after how many seconds.
     WatchPoint(bool, u32),
+    /// The rounds.
+    Patrols(Vec<Patrol>),
+    /// Whether it has another lens.
+    SecondLens(bool),
+    /// Who can enter.
+    Users(Vec<User>),
 }
 
 /// The cameras and the groups.
@@ -343,6 +365,8 @@ pub struct HomeInfo {
     pub modes: BTreeMap<String, Vec<Step>>,
     /// The guards.
     pub guards: Vec<Guard>,
+    /// Whether the cameras can leave their e-mails here: only in a hub that wants them.
+    pub mail: bool,
 }
 
 /// What can be done to a whole device.
@@ -412,6 +436,8 @@ pub struct DeviceInfo {
     pub model: String,
     /// The version of its program.
     pub firmware: String,
+    /// Whether it is also reached through the servers of its maker.
+    pub anywhere: bool,
     /// What is wrong with it, if anything.
     pub problem: Option<Problem>,
 }

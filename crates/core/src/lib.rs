@@ -5,6 +5,7 @@ mod api;
 mod discover;
 mod fleet;
 mod hub;
+mod mail;
 mod meter;
 mod mp4;
 mod relay;
@@ -17,11 +18,13 @@ pub use api::*;
 pub use camgrove_baichuan as baichuan;
 pub use camgrove_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
 pub use camgrove_baichuan::{
-    Chime, Field, Login, Media, Moment, Preset, Quality, Recordings, Turn, VideoCodec, decode_adpcm,
+    Chime, Field, Login, Media, Moment, Patrol, Preset, Quality, Recordings, Turn, User, UserChange, VideoCodec,
+    decode_adpcm, is_uid,
 };
 pub use discover::discover;
 pub use fleet::Fleet;
 pub use hub::{Hub, Pairing};
+pub use mail::Mail;
 pub use meter::{Measured, Meter};
 pub use mp4::Mp4;
 pub use remote::Remote;

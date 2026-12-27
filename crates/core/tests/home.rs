@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use camgrove_baichuan::cmd;
-use camgrove_baichuan::mock::{Mock, Model};
+use camgrove_baichuan::mock::{KNOWS, Mock, Model, Way};
 use camgrove_core::*;
 
 struct Folder(PathBuf);
@@ -186,6 +186,18 @@ async fn everything(home: &Home) {
     }
     assert_eq!(sirens(&yard), before + 1);
 
+    // What only some cameras have.
+    let Response::Patrols(rounds) = home.ask(Request::Patrols(ids[3].clone())).await else { panic!() };
+    assert_eq!(rounds.iter().map(|p| p.id).collect::<Vec<_>>(), [0, 2]);
+    assert!(matches!(home.ask(Request::Patrol(ids[3].clone(), 2, true)).await, Response::Ok));
+    assert!(matches!(home.ask(Request::RecordNow(ids[3].clone(), 30)).await, Response::Ok));
+    assert!(gate.asked().iter().any(|(c, _)| *c == cmd::RECORD_NOW));
+    assert!(matches!(home.ask(Request::SecondLens(ids[0].clone())).await, Response::SecondLens(true)));
+    let Response::Users(users) = home.ask(Request::Users(ids[3].device.clone())).await else { panic!() };
+    assert_eq!(users.len(), 2);
+    let out = Request::ChangeUser(ids[3].device.clone(), UserChange::Remove("guest".into()));
+    assert!(matches!(home.ask(out).await, Response::Ok));
+
     // A camera that goes.
     drop(gate);
     let mut left = false;
@@ -259,4 +271,99 @@ fn bad_links_are_refused() {
     {
         assert!(link.parse::<Pairing>().is_err(), "{link}");
     }
+}
+
+/// At home it is at its address. Away from it, its maker says where it is.
+#[tokio::test]
+async fn a_camera_is_also_reached_by_its_number() {
+    let folder = Folder::new("far");
+    let mock = Mock::start("127.0.0.1:0", Model::default()).await.unwrap();
+    *KNOWS.lock().unwrap() = Some(mock.from_afar("95270000MOCKMOCK", Way::Relay).await.unwrap());
+    let home = Home::Here(Fleet::start(folder.store()).unwrap());
+    assert!(matches!(home.ask(Request::AddDevice(login(&mock))).await, Response::Ok));
+    let id = info(&home).await.cameras[0].id.clone();
+    assert!(!info(&home).await.devices[0].anywhere);
+    assert!(matches!(home.ask(Request::Anywhere(id.device.clone(), true)).await, Response::Ok));
+    assert!(info(&home).await.devices[0].anywhere);
+    assert!(matches!(home.ask(Request::Photo(id.clone(), Quality::Sub)).await, Response::Photo(_)));
+    drop(home);
+
+    // Nobody is at that address any more.
+    let store = folder.store();
+    let mut config = store.load().unwrap();
+    config.devices[0].login.port = 9;
+    store.save(&config).unwrap();
+    let away = Home::Here(Fleet::start(store).unwrap());
+    let photo = away.ask(Request::Photo(id.clone(), Quality::Sub)).await;
+    assert!(matches!(photo, Response::Photo(_)), "{photo:?}");
+    let mut live = away.live(&id, Quality::Sub).await.unwrap();
+    assert!(live.recv().await.is_some());
+}
+
+/// A letter as the cameras send them, and what is answered to each line.
+async fn write_to(port: u16, user: &str, password: &str, subject: &str) -> Vec<String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let base64 = |text: &str| {
+        let Ok(json) = serde_json::to_string(&Response::Photo(text.into())) else { panic!() };
+        json.split('"').nth(3).unwrap().to_owned()
+    };
+    let mut stream = BufReader::new(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    let letter = format!(
+        "Subject: {subject}\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: image/jpeg\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n/9j/4AAQ\r\n--b--\r\n..\r\n."
+    );
+    let (user, password) = (base64(user), base64(password));
+    let said =
+        ["", "EHLO camera", "AUTH LOGIN", &user, &password, "MAIL FROM:<a>", "RCPT TO:<a>", "DATA", &letter, "QUIT"];
+    let mut answers = Vec::new();
+    for line in said {
+        if !line.is_empty() {
+            stream.write_all(format!("{line}\r\n").as_bytes()).await.unwrap();
+        }
+        let mut answer = String::new();
+        while !answer.lines().last().is_some_and(|l| l.as_bytes()[3] == b' ') {
+            assert_ne!(stream.read_line(&mut answer).await.unwrap(), 0);
+        }
+        answers.push(answer[..3].to_owned());
+        if answer.starts_with('5') {
+            break;
+        }
+    }
+    answers
+}
+
+#[tokio::test]
+async fn an_email_of_a_camera_is_an_alert() {
+    let folder = Folder::new("mail");
+    let mock = Mock::start("127.0.0.1:0", Model { name: "Car park".into(), ..Model::default() }).await.unwrap();
+    let fleet = Fleet::start(folder.store()).unwrap();
+    let home = Home::Here(fleet.clone());
+    assert!(matches!(home.ask(Request::AddDevice(login(&mock))).await, Response::Ok));
+    let id = info(&home).await.cameras[0].id.clone();
+    let here = Request::MailHere(id.clone());
+    assert!(matches!(home.ask(here.clone()).await, Response::Problem(Problem::Unsupported)), "nobody takes them");
+    let mail = Mail::bind(fleet, "127.0.0.1:0").await.unwrap();
+    let _task = tokio::spawn(mail.serve());
+    assert!(info(&home).await.mail);
+    assert!(matches!(home.ask(here).await, Response::Ok));
+
+    // The camera has been told everything it needs.
+    let Response::Fields(set) = home.ask(Request::Document(id.clone(), "mail_server".into())).await else { panic!() };
+    let of = |name: &str| set.iter().find(|f| f.path.ends_with(name)).unwrap().value.clone();
+    assert_eq!((of("smtpServer").as_str(), of("ssl").as_str()), ("127.0.0.1", "0"));
+    let (port, user, password) = (of("smtpPort").parse().unwrap(), of("userName"), of("password"));
+
+    let mut news = home.news();
+    let answers = write_to(port, &user, "wrong", "Person").await;
+    assert_eq!(answers.last().unwrap(), "535");
+    let answers = write_to(port, &user, &password, "Person detected in Car park").await;
+    assert_eq!(answers.last().unwrap(), "221", "{answers:?}");
+    let alert = loop {
+        if let News::Alert(a) = news.recv().await.unwrap() {
+            break a;
+        }
+    };
+    assert_eq!((alert.camera, alert.name.as_str(), &alert.seen[..]), (id, "Car park", &["people".to_owned()][..]));
+    let News::Photo(number, photo) = news.recv().await.unwrap() else { panic!() };
+    assert_eq!((number, &photo[..]), (alert.id, &[0xff, 0xd8, 0xff, 0xe0, 0, 0x10][..]));
 }

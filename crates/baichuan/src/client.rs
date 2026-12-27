@@ -248,7 +248,11 @@ impl Camera {
                 entered => return entered,
             }
         }
-        Self::connect_far(login, None).await
+        #[cfg(feature = "mock")]
+        let ask = *crate::mock::KNOWS.lock().unwrap();
+        #[cfg(not(feature = "mock"))]
+        let ask = None;
+        Self::connect_far(login, ask).await
     }
 
     /// Through the servers of its maker. For the tests, through another.

@@ -30,6 +30,8 @@ pub struct Config {
     pub hub: Option<String>,
     /// The certificate of a hub and its key, in DER.
     pub identity: Option<(Vec<u8>, Vec<u8>)>,
+    /// Of what the passwords are made with which the cameras leave their e-mails in the hub.
+    pub mail: Option<Vec<u8>>,
 }
 
 /// A device.
@@ -39,6 +41,9 @@ pub struct DeviceConfig {
     pub id: String,
     /// How to get in.
     pub login: Login,
+    /// Its number, to reach it through the servers of its maker when it is not at its address.
+    #[serde(default)]
+    pub uid: Option<String>,
     /// The names of its cameras when it was last seen, for when it is not there.
     #[serde(default)]
     pub names: Vec<String>,
@@ -166,7 +171,7 @@ mod tests {
             assert!(store.load().unwrap().devices.is_empty());
             let login =
                 Login { host: "10.0.0.9".into(), port: 9000, user: "admin".into(), password: "very secret".into() };
-            let devices = vec![DeviceConfig { id: "a".into(), login, names: vec!["Gate".into()] }];
+            let devices = vec![DeviceConfig { id: "a".into(), login, uid: None, names: vec!["Gate".into()] }];
             store.save(&Config { devices, ..Config::default() }).unwrap();
             assert_eq!(store.load().unwrap().devices[0].login.password, "very secret");
             let raw = std::fs::read(folder.join("a/config")).unwrap();

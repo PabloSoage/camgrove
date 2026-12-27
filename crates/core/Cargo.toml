@@ -29,6 +29,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 camgrove-core = { path = ".", features = ["mock"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -38,12 +38,16 @@ enum What {
         /// Let one more phone in, with this name, and show its link.
         #[arg(long)]
         pair: Option<String>,
+        /// Also take the e-mails of the cameras here, as in `0.0.0.0:2525`: those with a battery only tell of
+        /// what they see that way. Not for the internet, only for the network of the cameras.
+        #[arg(long)]
+        mail: Option<String>,
     },
     /// Look for cameras in this network.
     Find,
     /// Add a camera or a recorder. The password is asked, or taken from CAMGROVE_PASSWORD.
     Add {
-        /// Its address.
+        /// Its address, or its number (UID) to reach it through the servers of its maker.
         host: String,
         /// Its port.
         #[arg(long, default_value_t = 9000)]
@@ -83,6 +87,52 @@ enum What {
         camera: CameraId,
         /// Where.
         file: PathBuf,
+        /// Of its second lens.
+        #[arg(long)]
+        second: bool,
+    },
+    /// Record now in the card or disk of the camera, whatever its schedule says.
+    Record {
+        /// The camera.
+        camera: CameraId,
+        /// For how many seconds. Zero stops it.
+        seconds: u32,
+    },
+    /// The rounds that a camera has ready, or start or stop one.
+    Patrol {
+        /// The camera.
+        camera: CameraId,
+        /// The number of the round.
+        id: Option<u8>,
+        /// Stop it.
+        #[arg(long, requires = "id")]
+        stop: bool,
+    },
+    /// Who can enter a device, and change it. New passwords are asked, or taken from CAMGROVE_PASSWORD.
+    Users {
+        /// Its identifier, as `list` says.
+        device: String,
+        /// What to do. Nothing says who there is.
+        #[arg(requires = "name")]
+        what: Option<UserAction>,
+        /// To whom.
+        name: Option<String>,
+        /// Whoever is added can change the settings too.
+        #[arg(long)]
+        admin: bool,
+    },
+    /// Reach a device through the servers of its maker when it is not at its address.
+    Anywhere {
+        /// Its identifier, as `list` says.
+        device: String,
+        /// Not any more.
+        #[arg(long)]
+        off: bool,
+    },
+    /// Tell a camera to send its e-mails to the hub (one with `--mail`), instead of where it did.
+    MailHere {
+        /// The camera.
+        camera: CameraId,
     },
     /// Watch a stream for a while and say what it really is.
     Quality {
@@ -189,6 +239,16 @@ struct Turn {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum UserAction {
+    /// Let somebody in.
+    Add,
+    /// Give somebody another password.
+    Password,
+    /// Let somebody in no more.
+    Remove,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum What2 {
     /// The siren, now.
     Siren,
@@ -260,8 +320,12 @@ async fn run(cli: Cli) -> Result {
         None => Home::Here(Fleet::start(store())?),
     };
     match cli.what {
-        What::Hub { listen, address, pair } => {
+        What::Hub { listen, address, pair, mail } => {
             let Home::Here(fleet) = home else { return Err("a hub cannot be the app of another".into()) };
+            let mail = match mail {
+                Some(at) => Some(Mail::bind(fleet.clone(), &at).await?),
+                None => None,
+            };
             let hub = Hub::bind(fleet, &listen).await?;
             let name = pair.or_else(|| hub.phones().is_empty().then(|| "first".to_owned()));
             if let Some(name) = name {
@@ -272,21 +336,20 @@ async fn run(cli: Cli) -> Result {
                 );
             }
             eprintln!("Listening on {listen}. Ctrl+C to stop.");
+            let mail = async {
+                match mail {
+                    Some(m) => m.serve().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 () = hub.serve() => {}
+                () = mail => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
         }
         What::Add { host, port, user } => {
-            let password = match std::env::var("CAMGROVE_PASSWORD") {
-                Ok(p) => p,
-                Err(_) => {
-                    eprint!("Password of {user} in {host} (it will be seen): ");
-                    let mut line = String::new();
-                    std::io::stdin().read_line(&mut line)?;
-                    line.trim_end_matches(['\r', '\n']).to_owned()
-                }
-            };
+            let password = password(&user, &host)?;
             ask(&home, Request::AddDevice(Login { host, port, user, password })).await?;
             list(&home).await?;
         }
@@ -296,8 +359,37 @@ async fn run(cli: Cli) -> Result {
         What::LeaveOut { action, cameras } => drop(ask(&home, Request::SetLeftOut(action.into(), cameras)).await?),
         What::On(t) => turn(&home, t, true).await?,
         What::Off(t) => turn(&home, t, false).await?,
-        What::Photo { camera, file } => {
-            if let Response::Photo(p) = ask(&home, Request::Photo(camera, Quality::Main)).await? {
+        What::Record { camera, seconds } => drop(ask(&home, Request::RecordNow(camera, seconds)).await?),
+        What::Patrol { camera, id: Some(id), stop } => drop(ask(&home, Request::Patrol(camera, id, !stop)).await?),
+        What::Patrol { camera, .. } => {
+            if let Response::Patrols(all) = ask(&home, Request::Patrols(camera)).await? {
+                all.iter().for_each(|p| println!("{}  {}{}", p.id, p.name, if p.going { "  (now)" } else { "" }));
+            }
+        }
+        What::Users { device, what: Some(what), name: Some(name), admin } => {
+            let change = match what {
+                UserAction::Add => {
+                    let password = password(&name, &device)?;
+                    UserChange::Add(User { name, admin }, password)
+                }
+                UserAction::Password => {
+                    let password = password(&name, &device)?;
+                    UserChange::Password(name, password)
+                }
+                UserAction::Remove => UserChange::Remove(name),
+            };
+            drop(ask(&home, Request::ChangeUser(device, change)).await?);
+        }
+        What::Users { device, .. } => {
+            if let Response::Users(all) = ask(&home, Request::Users(device)).await? {
+                all.iter().for_each(|u| println!("{}{}", u.name, if u.admin { "  (can change it all)" } else { "" }));
+            }
+        }
+        What::Anywhere { device, off } => drop(ask(&home, Request::Anywhere(device, !off)).await?),
+        What::MailHere { camera } => drop(ask(&home, Request::MailHere(camera)).await?),
+        What::Photo { camera, file, second } => {
+            let quality = if second { Quality::Second } else { Quality::Main };
+            if let Response::Photo(p) = ask(&home, Request::Photo(camera, quality)).await? {
                 std::fs::write(file, p)?;
             }
         }
@@ -349,6 +441,16 @@ async fn run(cli: Cli) -> Result {
         What::Find | What::Demo { .. } => unreachable!("done before"),
     }
     Ok(())
+}
+
+fn password(user: &str, of: &str) -> Result<String> {
+    if let Ok(p) = std::env::var("CAMGROVE_PASSWORD") {
+        return Ok(p);
+    }
+    eprint!("Password of {user} in {of} (it will be seen): ");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 fn qr(text: &str) -> Result<String> {

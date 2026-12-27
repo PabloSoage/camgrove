@@ -404,6 +404,9 @@ fn video(id: u32, body: &str) -> u32 {
     id & 0xff | (kind as u32) << 8
 }
 
+/// Who is asked where the cameras are, instead of the servers of their maker. For the tests.
+pub static KNOWS: Mutex<Option<std::net::SocketAddr>> = Mutex::new(None);
+
 /// How a camera from afar can be reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
