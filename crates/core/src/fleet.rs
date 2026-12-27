@@ -942,10 +942,12 @@ mod battery {
     #[tokio::test]
     async fn a_camera_with_a_battery_rests_and_comes_back() {
         let mock = Mock::start("127.0.0.1:0", Model::default()).await.unwrap();
-        mock.over_udp("127.0.0.5:2015", None).await.unwrap();
+        // Apart from what else there may be in this computer; macOS only has the first one.
+        let own = if cfg!(target_os = "macos") { "127.0.0.1" } else { "127.0.0.5" };
+        mock.over_udp(&format!("{own}:2015"), None).await.unwrap();
         let file = std::env::temp_dir().join(random_id());
         let fleet = Fleet::start(Store::new(&file, None)).unwrap();
-        let login = Login { host: "127.0.0.5".into(), port: 9, user: "admin".into(), password: "secret".into() };
+        let login = Login { host: own.into(), port: 9, user: "admin".into(), password: "secret".into() };
         assert!(matches!(fleet.ask(Request::AddDevice(login)).await, Response::Ok));
         let id = fleet.home().cameras[0].id.clone();
         let resting = |f: &Fleet| lock(&f.0.devices)[&id.device].state.borrow().rests;
