@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
-use camgrove_baichuan::mock::{Mock, Model};
+use camgrove_baichuan::mock::{Mock, Model, Way};
 use camgrove_baichuan::settings::{Kind, Setting, Switch};
 use camgrove_baichuan::{
-    Camera, Error, Event, Field, Login, Media, Preset, Quality, Recordings, Turn, VideoCodec, cmd,
+    Camera, Error, Event, Field, Login, Media, Patrol, Preset, Quality, Recordings, Turn, User, UserChange, VideoCodec,
+    cmd,
 };
 
 async fn camera(model: Model) -> (Mock, Camera) {
@@ -276,4 +277,95 @@ async fn over_udp_and_a_bad_network() {
         drop(live);
         assert!(matches!(Camera::connect_udp(&login(&mock, "other"), port).await, Err(Error::Login)));
     }
+}
+
+const UID: &str = "95270000MOCKMOCK";
+
+#[tokio::test]
+async fn a_camera_from_afar_directly_and_through_the_relay() {
+    let mock = Mock::start("127.0.0.1:0", Model::default()).await.unwrap();
+    let who = Login { host: UID.into(), port: 9000, user: "admin".into(), password: "secret".into() };
+    for way in [Way::Direct, Way::Relay] {
+        let server = mock.from_afar(UID, way).await.unwrap();
+        let camera = Camera::connect_by(&who, server).await.unwrap();
+        assert!(!camera.sleeps(), "it has no battery");
+        assert_eq!(camera.snapshot(0, Quality::Sub).await.unwrap().len(), 5000, "{way:?}");
+        let mut live = camera.live(0, Quality::Main).await.unwrap();
+        let mut pictures = 0;
+        while pictures < 30 {
+            let piece = tokio::time::timeout(Duration::from_secs(5), live.next()).await.unwrap().unwrap();
+            pictures += u32::from(matches!(piece, Media::Video { .. }));
+        }
+        let wrong = Login { password: "other".into(), ..who.clone() };
+        assert!(matches!(Camera::connect_by(&wrong, server).await, Err(Error::Login)));
+    }
+}
+
+#[tokio::test]
+async fn a_camera_from_afar_that_is_not_there() {
+    let mock = Mock::start("127.0.0.1:0", Model::default()).await.unwrap();
+    let server = mock.from_afar(UID, Way::Off).await.unwrap();
+    let who = |uid: &str| Login { host: uid.into(), port: 9000, user: "admin".into(), password: "secret".into() };
+    let why = |r: Result<Camera, Error>| r.err().unwrap().to_string();
+    assert!(why(Camera::connect_by(&who(UID), server).await).contains("not connected"));
+    assert!(why(Camera::connect_by(&who("95270000NOBODY00"), server).await).contains("nobody knows"));
+}
+
+#[tokio::test]
+async fn patrols_and_recording_now() {
+    let (mock, camera) = camera(Model::default()).await;
+    let patrol = |id, name: &str, going| Patrol { id, name: name.into(), going };
+    assert_eq!(camera.patrols(0).await.unwrap(), [patrol(0, "1", false), patrol(2, "Night", true)]);
+    camera.patrol(0, 2, true).await.unwrap();
+    camera.patrol(0, 2, false).await.unwrap();
+    camera.record_now(0, 60).await.unwrap();
+    camera.record_now(0, 0).await.unwrap();
+    let asked = mock.asked();
+    for ((number, body), (cmd, words)) in asked.iter().zip([
+        (cmd::PTZ, ["<command>startPatrol<", "<patrolId>2<"]),
+        (cmd::PTZ, ["<command>stopPatrol<", "<patrolId>2<"]),
+        (cmd::RECORD_NOW, ["<stat>1<", "<duration>60<"]),
+        (cmd::RECORD_NOW, ["<stat>0<", "<channelId>0<"]),
+    ]) {
+        assert_eq!(*number, cmd);
+        assert!(words.iter().all(|w| body.contains(w)), "{body}");
+    }
+    assert_eq!(asked.len(), 4);
+}
+
+#[tokio::test]
+async fn the_second_lens_has_its_own_video() {
+    let (_mock, camera) = camera(Model { channels: 2, ..Model::default() }).await;
+    assert!(camera.second_lens(0).await.unwrap());
+    assert!(!camera.second_lens(1).await.unwrap());
+    let mut both = [camera.live(0, Quality::Sub).await.unwrap(), camera.live(0, Quality::SecondSub).await.unwrap()];
+    for live in &mut both {
+        assert!(tokio::time::timeout(Duration::from_secs(5), live.next()).await.unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn who_can_enter() {
+    let (mock, camera) = camera(Model::default()).await;
+    let user = |name: &str, admin| User { name: name.into(), admin };
+    assert_eq!(camera.users().await.unwrap(), [user("admin", true), user("guest", false)]);
+    camera.change_user(&UserChange::Add(user("Ana & Co", false), "p<1".into())).await.unwrap();
+    camera.change_user(&UserChange::Password("guest".into(), "other".into())).await.unwrap();
+    camera.change_user(&UserChange::Remove("guest".into())).await.unwrap();
+    let asked: Vec<String> = mock.asked().into_iter().map(|(n, b)| (assert_eq!(n, cmd::SET_USERS), b).1).collect();
+    assert!(asked[0].contains("Ana &amp; Co") && asked[0].contains("p&lt;1") && asked[0].contains(">add<"));
+    assert!(asked[1].contains(">modify<") && asked[1].contains("<userLevel>0<"));
+    assert!(asked[2].contains(">delete<"));
+    // Neither oneself, nor who is not there, nor who already is.
+    for no in [
+        UserChange::Remove("admin".into()),
+        UserChange::Password("admin".into(), "x".into()),
+        UserChange::Remove("nobody".into()),
+        UserChange::Add(user("guest", true), "x".into()),
+        UserChange::Add(user("new", true), String::new()),
+    ] {
+        assert!(camera.change_user(&no).await.is_err(), "{no:?}");
+    }
+    assert_eq!(mock.asked().len(), 3);
+    assert!(!format!("{:?}", UserChange::Password("a".into(), "hidden".into())).contains("hidden"));
 }

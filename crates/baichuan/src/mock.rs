@@ -138,6 +138,17 @@ impl Mock {
         Ok(port)
     }
 
+    /// Can be called by its number, asking at the address that this gives.
+    pub async fn from_afar(&self, uid: &str, way: Way) -> std::io::Result<std::net::SocketAddr> {
+        let socket = UdpSocket::bind("127.0.0.1:0").await?;
+        let at = socket.local_addr()?;
+        let task = tokio::spawn(know(socket, self.state.clone(), uid.into(), way));
+        if let Some(old) = self.udp.lock().unwrap().replace(task) {
+            old.abort();
+        }
+        Ok(at)
+    }
+
     /// Sees something: `MD`, `visitor`; and `people`, `vehicle`... or `none`.
     pub fn see(&self, channel: u8, status: &str, ai: &str) {
         let inside = format!(
@@ -324,6 +335,24 @@ impl State {
                      </encodeTable></StreamInfo>"
                 ),
             ),
+            cmd::PATROLS => xml::body(
+                "PtzCruise",
+                "<channelId>0</channelId><cruiseList><cruise><patrolId>0</patrolId><enable>1</enable><cruising>0</cruising>\
+                 <keyPosList><keyPos><name>Gate</name></keyPos></keyPosList></cruise><cruise><patrolId>1</patrolId>\
+                 <enable>0</enable></cruise><cruise><patrolId>2</patrolId><enable>1</enable><cruising>1</cruising>\
+                 <name>Night</name></cruise></cruiseList>",
+            ),
+            cmd::ABILITIES => xml::body(
+                "Support",
+                "<item><chnID>0</chnID><ptzType>3</ptzType><subItem><chnID>1</chnID></subItem></item>\
+                 <item><chnID>1</chnID><ptzType>0</ptzType></item>",
+            ),
+            cmd::USERS => xml::body(
+                "UserList",
+                "<User><userName>admin</userName><userLevel>1</userLevel></User>\
+                 <User><userName>guest</userName><userLevel>0</userLevel></User>",
+            ),
+            cmd::UID => xml::body("Uid", "<uid>95270000MOCKMOCK</uid>"),
             cmd::PRESETS => xml::body(
                 "PtzPreset",
                 "<channelId>0</channelId><presetList><preset><id>1</id><name>Gate</name></preset>\
@@ -371,7 +400,81 @@ fn packet(cmd: u32, id: u32, status: u16, extension: &[u8], body: &[u8]) -> Vec<
 
 /// Which video it is: the camera knows them by the channel and the size, not by who asked.
 fn video(id: u32, body: &str) -> u32 {
-    id & 0xff | u32::from(body.contains("subStream")) << 8
+    let kind = ["mainStream", "subStream", "externStream"].iter().position(|k| body.contains(k)).unwrap_or(3);
+    id & 0xff | (kind as u32) << 8
+}
+
+/// How a camera from afar can be reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// Its router lets the call in.
+    Direct,
+    /// Only through the relay.
+    Relay,
+    /// It is not connected.
+    Off,
+}
+
+/// Does as the servers of the maker, and as the camera when it is called through them.
+async fn know(socket: UdpSocket, state: Arc<State>, uid: String, way: Way) -> Option<()> {
+    let at = socket.local_addr().ok()?;
+    let place = |name: &str, port: u16| format!("<{name}><ip>{}</ip><port>{port}</port></{name}>", at.ip());
+    let mut buf = vec![0; 2048];
+    let mut sessions = tokio::task::JoinSet::new();
+    let mut calls: HashMap<u32, String> = HashMap::new();
+    loop {
+        let Ok((len, from)) = socket.recv_from(&mut buf).await else { continue };
+        let Some(said) = udp::read_hello(&buf[..len]) else { continue };
+        if said.get("uid") != Some(&uid) {
+            continue;
+        }
+        let answer = if said.find("C2M_Q").is_some() {
+            format!("<M2C_Q_R>{}<rsp>0</rsp></M2C_Q_R>", place("reg", at.port()))
+        } else if let Some(cid) = said.find("C2R_C").and_then(|c| c.number::<u32>("cid")) {
+            if way == Way::Off {
+                format!("<R2C_C_R><cid>{cid}</cid><rsp>-3</rsp></R2C_C_R>")
+            } else if let Some(told) = calls.get(&cid) {
+                told.clone()
+            } else {
+                let own = UdpSocket::bind((at.ip(), 0)).await.ok()?;
+                // Nobody answers at the discard port.
+                let port = own.local_addr().ok()?.port();
+                let (outside, relay) = if way == Way::Direct { (port, 9) } else { (9, port) };
+                let (sid, did) = (7000 + cid % 1000, 500 + calls.len() as u32);
+                let kind = if way == Way::Direct { "map" } else { "relay" };
+                sessions.spawn(answer_call(own, state.clone(), (sid, cid, did), kind));
+                let ways = [place("dev", 9), place("dmap", outside), place("relay", relay)].concat();
+                let told = format!("<R2C_T><sid>{sid}</sid><cid>{cid}</cid>{ways}</R2C_T>");
+                calls.entry(cid).or_insert(told).clone()
+            }
+        } else {
+            continue;
+        };
+        let _ = socket.send_to(&udp::hello(&format!("<P2P>{answer}</P2P>")), from).await;
+    }
+}
+
+async fn answer_call(own: UdpSocket, state: Arc<State>, (sid, cid, did): (u32, u32, u32), kind: &str) -> Option<()> {
+    let ids = format!("<sid>{sid}</sid><conn>{kind}</conn><cid>{cid}</cid><did>{did}</did>");
+    let mut buf = vec![0; 2048];
+    let caller = loop {
+        let Ok((len, from)) = own.recv_from(&mut buf).await else { continue };
+        let Some(said) = udp::read_hello(&buf[..len]) else { continue };
+        if said.number::<u32>("sid") != Some(sid) || said.get("conn") != Some(kind) {
+            continue;
+        }
+        if said.find("C2D_T").is_some() {
+            own.send_to(&udp::hello(&format!("<P2P><D2C_T>{ids}</D2C_T></P2P>")), from).await.ok()?;
+        } else if said.find("C2D_A").is_some() {
+            own.send_to(&udp::hello(&format!("<P2P><D2C_CFM>{ids}<rsp>0</rsp></D2C_CFM></P2P>")), from).await.ok()?;
+            break from;
+        }
+    };
+    let link = udp::Link::new(own, caller, did, cid);
+    let (here, there) = tokio::io::duplex(1 << 20);
+    let bye = format!("<P2P><D2C_DISC><cid>{cid}</cid><did>{did}</did></D2C_DISC></P2P>");
+    let _ = tokio::join!(link.run(there, &bye), serve(here, state));
+    Some(())
 }
 
 /// Meets whoever calls over UDP. Each one goes on in a port of its own.
@@ -517,7 +620,7 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                         cmd::SET_TIME => Some(cmd::TIME),
                         cmd::SIREN | cmd::SPOTLIGHT | cmd::PTZ | cmd::PTZ_PRESET | cmd::SET_ZOOM => None,
                         cmd::REBOOT | cmd::REPLY | cmd::UPDATE | cmd::SILENCE_CHIME => None,
-                        cmd::SET_CHIME_SOUNDS => None,
+                        cmd::SET_CHIME_SOUNDS | cmd::RECORD_NOW | cmd::SET_USERS => None,
                         cmd::SET_WATCH_POINT => Some(cmd::WATCH_POINT),
                         cmd::SET_PRIVACY => Some(cmd::PRIVACY),
                         cmd::SET_SCENE => Some(cmd::SCENE_NOW),

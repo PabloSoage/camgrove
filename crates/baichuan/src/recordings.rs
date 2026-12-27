@@ -178,7 +178,12 @@ impl Camera {
         uid: &str,
         quality: Quality,
     ) -> Result<Vec<(Moment, Moment, Vec<String>)>, Error> {
-        let stream = u8::from(quality == Quality::Sub);
+        let stream = match quality {
+            Quality::Main => 0,
+            Quality::Sub => 1,
+            Quality::Second => 2,
+            Quality::SecondSub => 3,
+        };
         let inside = format!(
             "<channelId>{channel}</channelId>\n{uid}<logicChnBitmap>255</logicChnBitmap>\n\
              <streamType>{stream}</streamType>\n<notSearchVideo>0</notSearchVideo>\n{range}<alarmType>{KINDS}</alarmType>"
@@ -225,7 +230,7 @@ impl Camera {
         end: Moment,
         quality: Quality,
     ) -> Result<crate::client::Live, Error> {
-        let (kind, sub) = (quality.stream_type(), u8::from(quality == Quality::Sub));
+        let (kind, sub) = (quality.stream_type(), u8::from(quality.small()));
         let (range, uid) = (range(start, end), self.uid(channel).await);
         let inside = format!(
             "<FileInfo>\n{uid}<logicChnBitmap>255</logicChnBitmap>\n<channelId>{channel}</channelId>\n\

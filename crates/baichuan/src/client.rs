@@ -17,11 +17,13 @@ use crate::crypt::{self, SessionKey};
 use crate::frame::{self, CLASS_LEGACY, CLASS_MODERN, Header, Message};
 use crate::media::{Media, Parser};
 use crate::xml::{self, Element};
-use crate::{Error, cmd, udp};
+use crate::{Error, cmd, far, udp};
 
 const CONNECT: Duration = Duration::from_secs(8);
 /// How long to wait for TCP before trying UDP too.
 const LATE: Duration = Duration::from_millis(1500);
+/// How long to look for a camera in this network before asking outside.
+const NEAR: Duration = Duration::from_millis(1200);
 const ANSWER: Duration = Duration::from_secs(12);
 /// The camera closes connections that say nothing for a minute.
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
@@ -35,7 +37,7 @@ const MAX_PICTURE: usize = 16 << 20;
 /// Where a camera is and who enters.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Login {
-    /// Its address or name.
+    /// Its address or name. Or its number (UID), to reach it from anywhere through the servers of its maker.
     pub host: String,
     /// Usually 9000.
     pub port: u16,
@@ -74,6 +76,10 @@ pub enum Quality {
     Main,
     /// A small one for phones and for seeing many at once.
     Sub,
+    /// The one of the other lens, in the cameras that have two in the same channel.
+    Second,
+    /// The small one of the other lens.
+    SecondSub,
 }
 
 impl Quality {
@@ -81,12 +87,30 @@ impl Quality {
         match self {
             Self::Main => "mainStream",
             Self::Sub => "subStream",
+            Self::Second => "externStream",
+            Self::SecondSub => "mobileStream",
         }
+    }
+
+    /// Whether it is one of the small ones.
+    pub fn small(self) -> bool {
+        matches!(self, Self::Sub | Self::SecondSub)
+    }
+
+    /// Whether it is of the other lens.
+    pub fn second(self) -> bool {
+        matches!(self, Self::Second | Self::SecondSub)
     }
 
     /// The official app makes the handle of the channel and the kind of stream.
     fn handle(self, channel: u8) -> u32 {
-        u32::from(channel) | u32::from(self == Self::Sub) << 8
+        let kind = match self {
+            Self::Main => 0,
+            Self::Sub => 1,
+            Self::Second => 4,
+            Self::SecondSub => 8,
+        };
+        u32::from(channel) | kind << 8
     }
 }
 
@@ -125,6 +149,8 @@ struct Routes {
 
 struct Shared {
     key: SessionKey,
+    /// Who entered.
+    user: String,
     write: tokio::sync::Mutex<Box<dyn AsyncWrite + Send + Unpin>>,
     routes: Mutex<Routes>,
     next: AtomicU32,
@@ -211,6 +237,36 @@ fn device_of(login: &Element) -> Device {
 impl Camera {
     /// Connects and enters.
     pub async fn connect(login: &Login) -> Result<Self, Error> {
+        if !far::is_uid(&login.host) {
+            return Self::connect_near(login).await;
+        }
+        // At home nobody else has to know.
+        let all = std::net::Ipv4Addr::BROADCAST;
+        for near in udp::call(all, udp::PORT, NEAR, Some(&login.host)).await {
+            match Self::connect_near(&Login { host: near.to_string(), ..login.clone() }).await {
+                Err(Error::Connection(_) | Error::Timeout) => {}
+                entered => return entered,
+            }
+        }
+        Self::connect_far(login, None).await
+    }
+
+    /// Through the servers of its maker. For the tests, through another.
+    async fn connect_far(login: &Login, ask: Option<std::net::SocketAddr>) -> Result<Self, Error> {
+        let (stream, nonce) = far::connect(&login.host, ask).await?;
+        let camera = Self::over_udp(stream, nonce, login).await?;
+        // From afar all of them come this way, also those that are always on.
+        let sleeps = camera.battery(0).await.is_ok();
+        Ok(Self { sleeps, ..camera })
+    }
+
+    /// The same, asking somebody else than the servers of its maker.
+    #[cfg(feature = "mock")]
+    pub async fn connect_by(login: &Login, server: std::net::SocketAddr) -> Result<Self, Error> {
+        Self::connect_far(login, Some(server)).await
+    }
+
+    async fn connect_near(login: &Login) -> Result<Self, Error> {
         let tcp = async {
             let stream = timeout(CONNECT, TcpStream::connect((login.host.as_str(), login.port))).await;
             Ok::<_, Error>(stream.map_err(|_| Error::Timeout)??)
@@ -255,7 +311,7 @@ impl Camera {
 
     /// The cameras of a network (its broadcast address) that answer over UDP.
     pub async fn call(network: std::net::Ipv4Addr, wait: Duration) -> Vec<std::net::Ipv4Addr> {
-        udp::call(network, udp::PORT, wait).await
+        udp::call(network, udp::PORT, wait, None).await
     }
 
     /// Whether a camera answers at an address. It does not try to enter.
@@ -319,6 +375,7 @@ impl Camera {
 
         let shared = Arc::new(Shared {
             key,
+            user: login.user.clone(),
             write: tokio::sync::Mutex::new(Box::new(write)),
             routes: Mutex::default(),
             next: AtomicU32::new(3),
@@ -364,8 +421,20 @@ impl Camera {
 
     /// Asks something and waits for the answer. An answer without a document is an empty element.
     pub async fn ask(&self, cmd: u32, channel: Option<u8>, body: &str) -> Result<Element, Error> {
-        let message = self.shared.ask(cmd, self.shared.id(channel.map_or(DEVICE, |c| c + 1)), channel, body).await?;
-        self.shared.document(&message)
+        let id = self.shared.id(channel.map_or(DEVICE, |c| c + 1));
+        let extension = channel.map(|c| format!("<channelId>{c}</channelId>\n")).unwrap_or_default();
+        self.shared.document(&self.shared.ask_with(cmd, id, &extension, body).await?)
+    }
+
+    /// Asks something of the whole device in the name of who entered.
+    pub(crate) async fn ask_as_user(&self, cmd: u32, body: &str) -> Result<Element, Error> {
+        let extension = format!("<userName>{}</userName>\n", xml::escape(&self.shared.user));
+        self.shared.document(&self.shared.ask_with(cmd, self.shared.id(DEVICE), &extension, body).await?)
+    }
+
+    /// Who entered.
+    pub(crate) fn user(&self) -> &str {
+        &self.shared.user
     }
 
     /// Changes a setting: reads its document, lets `change` touch it and sends it back.
@@ -410,11 +479,12 @@ impl Camera {
 
     /// A photo of now, as JPEG.
     pub async fn snapshot(&self, channel: u8, quality: Quality) -> Result<Vec<u8>, Error> {
-        let stream = if quality == Quality::Main { "main" } else { "sub" };
+        let stream = if quality.small() { "sub" } else { "main" };
+        let lens = u8::from(quality.second());
         let body = xml::body(
             "Snap",
             &format!(
-                "<channelId>{channel}</channelId>\n<logicChannel>0</logicChannel>\n<time>0</time>\n\
+                "<channelId>{channel}</channelId>\n<logicChannel>{lens}</logicChannel>\n<time>0</time>\n\
                  <fullFrame>0</fullFrame>\n<streamType>{stream}</streamType>"
             ),
         );
@@ -553,12 +623,17 @@ impl Shared {
     }
 
     async fn ask(&self, cmd: u32, id: u32, channel: Option<u8>, body: &str) -> Result<Message, Error> {
-        let mut extension = channel.map_or_else(String::new, |c| {
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<Extension version=\"1.1\">\n\
-                 <channelId>{c}</channelId>\n</Extension>\n"
-            )
-        });
+        let extension = channel.map(|c| format!("<channelId>{c}</channelId>\n")).unwrap_or_default();
+        self.ask_with(cmd, id, &extension, body).await
+    }
+
+    async fn ask_with(&self, cmd: u32, id: u32, about: &str, body: &str) -> Result<Message, Error> {
+        let mut extension = match about {
+            "" => String::new(),
+            about => format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<Extension version=\"1.1\">\n{about}</Extension>\n"
+            ),
+        };
         let offset = extension.len();
         let mut out = Vec::with_capacity(24 + offset + body.len());
         let len = (offset + body.len()) as u32;

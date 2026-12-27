@@ -22,7 +22,7 @@ const ACK: u32 = 0x2a87_cf20;
 const KEY: [u32; 8] =
     [0x1f2d_3c4b, 0x5a6c_7f8d, 0x3817_2e4b, 0x8271_635a, 0x863f_1a2b, 0xa5c6_f7d8, 0x8371_e1b4, 0x17f2_d3a5];
 /// The largest datagram, and what fits in one.
-const MTU: usize = 1350;
+pub(crate) const MTU: usize = 1350;
 const ROOM: usize = MTU - 20;
 /// The camera loses what comes when there are more than these on their way.
 const WINDOW: usize = 10;
@@ -33,7 +33,7 @@ const SOON: Duration = Duration::from_millis(100);
 /// Datagrams that wait for one that was lost.
 const HELD: usize = 4096;
 /// What waits to be read before the camera has to wait.
-const PIPE: usize = 1 << 20;
+pub(crate) const PIPE: usize = 1 << 20;
 
 fn word(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
@@ -50,8 +50,11 @@ fn crc(data: &[u8]) -> u32 {
     })
 }
 
+/// So that the routers on the way do not forget the conversation.
+const BEAT: Duration = Duration::from_secs(5);
+
 /// Any number, never zero.
-fn random() -> u32 {
+pub(crate) fn random() -> u32 {
     (RandomState::new().build_hasher().finish() as u32 & 0xf_ffff) + 1000
 }
 
@@ -149,6 +152,8 @@ pub(crate) struct Link {
     /// The number of the next to send, and those that the other has not said that it has.
     number: u32,
     sent: BTreeMap<u32, Sent>,
+    /// What to say now and then, from afar.
+    pub(crate) beat: Option<String>,
     /// Loses one of each so many, for the tests.
     pub(crate) lose: Option<u32>,
     count: u32,
@@ -165,6 +170,7 @@ impl Link {
             held: BTreeMap::new(),
             number: 0,
             sent: BTreeMap::new(),
+            beat: None,
             lose: None,
             count: 0,
         }
@@ -185,6 +191,8 @@ impl Link {
         let mut leaving = false;
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut beat = tokio::time::interval(BEAT);
+        beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 got = self.socket.recv_from(&mut datagram) => {
@@ -236,6 +244,10 @@ impl Link {
                     self.send(&data).await;
                     self.sent.insert(self.number, Sent { data, at: Instant::now(), times: 0 });
                     self.number = self.number.wrapping_add(1);
+                }
+                _ = beat.tick(), if self.beat.is_some() => {
+                    let still = hello(self.beat.as_deref().unwrap_or_default());
+                    self.send(&still).await;
                 }
                 _ = tick.tick(), if !self.sent.is_empty() => {
                     let late = |s: &&mut Sent| s.at.elapsed() >= RESEND;
@@ -318,8 +330,8 @@ impl Link {
     }
 }
 
-/// The cameras that answer a call to all the network, for a while.
-pub(crate) async fn call(network: Ipv4Addr, port: u16, wait: Duration) -> Vec<Ipv4Addr> {
+/// The cameras that answer a call to all the network, for a while, or until the one with that number does.
+pub(crate) async fn call(network: Ipv4Addr, port: u16, wait: Duration, uid: Option<&str>) -> Vec<Ipv4Addr> {
     let mut found = Vec::new();
     let calling = async {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.ok()?;
@@ -332,9 +344,14 @@ pub(crate) async fn call(network: Ipv4Addr, port: u16, wait: Duration) -> Vec<Ip
             let until = Instant::now() + Duration::from_millis(500);
             while let Ok(got) = tokio::time::timeout_at(until, socket.recv_from(&mut buf)).await {
                 let Ok((len, SocketAddr::V4(from))) = got else { continue };
-                let camera = read_hello(&buf[..len]).is_some_and(|e| e.find("D2C_S_R").is_some());
-                if camera && !found.contains(from.ip()) {
-                    found.push(*from.ip());
+                let Some(said) = read_hello(&buf[..len]) else { continue };
+                let Some(camera) = said.find("D2C_S_R") else { continue };
+                if uid.is_some_and(|u| camera.get("uid") != Some(u)) || found.contains(from.ip()) {
+                    continue;
+                }
+                found.push(*from.ip());
+                if uid.is_some() {
+                    return Some(());
                 }
             }
         }
