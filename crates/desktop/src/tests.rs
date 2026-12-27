@@ -96,7 +96,7 @@ impl Trial {
     #[track_caller]
     fn press(&mut self, text: &str) {
         self.until(|w| w.query_all_by_label(text).next().is_some());
-        self.window.query_all_by_label(text).next().unwrap().click();
+        self.window.query_all_by_label(text).next().unwrap().click_accesskit();
         self.window.step();
         self.window.step();
     }

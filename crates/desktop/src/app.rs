@@ -793,9 +793,6 @@ impl App {
         let mut told = false;
         let mut lenses = self.about.lenses;
         ui.horizontal_wrapped(|ui| {
-            if lenses.0 {
-                switch(ui, &mut lenses.1, t("other_lens"));
-            }
             let mut sound = view.sound();
             if switch(ui, &mut sound, t("sound")) {
                 view.set_sound(sound);
@@ -857,6 +854,10 @@ impl App {
             }
             if ui.button(t("settings")).clicked() {
                 go = Some(Page::Camera(id.clone()));
+            }
+            // The last one: it comes late, and would move the others under the finger.
+            if lenses.0 {
+                switch(ui, &mut lenses.1, t("other_lens"));
             }
         });
         ui.horizontal_wrapped(|ui| {
