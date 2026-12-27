@@ -216,6 +216,29 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
         val problem = Home.ask(request("maintain", here.device, what)).problem
         context.say(problem?.let { Names.problem(it) } ?: R.string.done)
     }
+    Section(stringResource(R.string.section_access)) {
+        val anywhere = device?.anywhere == true
+        // Its only address may be its number: there is nothing to go back to.
+        val only = device?.host?.matches(Regex("[A-Z0-9]{16}")) == true
+        SwitchLine(stringResource(R.string.anywhere), anywhere, stringResource(R.string.anywhere_detail), enabled = !only) { on ->
+            Home.scope.launch {
+                Home.ask(request("anywhere", here.device, on)).problem?.let { context.say(Names.problem(it)) }
+                Home.refresh()
+            }
+        }
+        if (Home.info.mail) {
+            Line(stringResource(R.string.mail_here), detail = stringResource(R.string.mail_here_detail), onClick = {
+                asked = R.string.mail_here to {
+                    Home.scope.launch {
+                        val problem = Home.ask(request("mail_here", camera)).problem
+                        context.say(problem?.let { Names.problem(it) } ?: R.string.done)
+                        Home.refresh()
+                    }
+                }
+            })
+        }
+        Line(stringResource(R.string.users), onClick = { Navigation.go(Place.Users(here.device)) })
+    }
     Section(device?.let { "${it.model} · ${it.firmware}" }) {
         Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) })
         Line(stringResource(R.string.set_clock), onClick = { maintain("set_clock") })

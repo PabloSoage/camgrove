@@ -27,8 +27,10 @@ object Native {
     /** The dark squares of a QR, in rows of the side of the square, as 1. */
     @JvmStatic external fun qr(text: String): ByteArray?
 
-    /** What there is now, or a recording if [times] is `from/to`. Without [surface], only the sound. */
-    @JvmStatic external fun open(camera: String, times: String?, main: Boolean, surface: Surface?, sound: Boolean): Long
+    /** What there is now, or a recording if [times] is `from/to`. [second]: of the other lens. Without [surface], only the sound. */
+    @JvmStatic external fun open(
+        camera: String, times: String?, main: Boolean, second: Boolean, surface: Surface?, sound: Boolean,
+    ): Long
     @JvmStatic external fun state(view: Long): String?
     @JvmStatic external fun sound(view: Long, on: Boolean)
     @JvmStatic external fun pause(view: Long, on: Boolean)

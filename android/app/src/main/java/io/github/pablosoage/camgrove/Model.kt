@@ -72,6 +72,7 @@ data class Device(
     val model: String,
     val firmware: String,
     val problem: String?,
+    val anywhere: Boolean,
 )
 
 data class Camera(val id: String, val name: String, val online: Boolean) {
@@ -105,6 +106,8 @@ data class Info(
     val leftOut: Map<String, List<String>> = emptyMap(),
     val modes: Map<String, List<Step>> = emptyMap(),
     val guards: List<Guard> = emptyList(),
+    /** Whether there is a hub that takes the e-mails of the cameras. */
+    val mail: Boolean = false,
 ) {
     fun name(camera: String): String = cameras.firstOrNull { it.id == camera }?.name ?: camera
 
@@ -114,6 +117,7 @@ data class Info(
                 Device(
                     it.getString("id"), it.getString("name"), it.getString("host"), it.getString("model"),
                     it.getString("firmware"), it.text("problem"),
+                    it.optBoolean("anywhere"),
                 )
             },
             cameras = o.getJSONArray("cameras").objects().map {
@@ -134,6 +138,7 @@ data class Info(
                     it.getJSONArray("actions").strings(), Target.parse(it.get("to")),
                 )
             },
+            mail = o.optBoolean("mail"),
         )
     }
 }

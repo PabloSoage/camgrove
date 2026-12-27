@@ -132,7 +132,7 @@
     <string name="none_found">No se ha encontrado ninguna. Puedes escribir su dirección.</string>
     <string name="search_again">Buscar otra vez</string>
     <string name="already_added">Ya añadida</string>
-    <string name="address">Dirección</string>
+    <string name="address">Dirección o UID</string>
     <string name="user">Usuario</string>
     <string name="password">Contraseña</string>
     <string name="password_detail">La de la cámara, no la de la cuenta de Reolink. Se guarda cifrada en este teléfono.</string>
@@ -358,4 +358,19 @@
     <string name="doc_router_ports">Abrir puertos en el router (UPnP)</string>
     <string name="doc_ports">Puertos</string>
     <string name="days_short">dom lun mar mié jue vie sáb</string>
+    <string name="record_there">Grabar en la cámara</string>
+    <string name="record_there_detail">La cámara graba durante un minuto</string>
+    <string name="other_lens">Otra lente</string>
+    <string name="patrols">Rondas</string>
+    <string name="anywhere">También desde fuera, por Reolink</string>
+    <string name="anywhere_detail">Cuando la cámara no está en esta red, los servidores de Reolink dicen dónde está, y puede que el vídeo pase por ellos. La protección es la de la cámara, que es débil: con una central es mejor.</string>
+    <string name="mail_here">Avisos también mientras duerme</string>
+    <string name="mail_here_detail">Para cámaras con batería. La cámara enviará sus correos a la central, que hará de cada uno un aviso con su foto. Deja de enviarlos a donde los enviaba.</string>
+    <string name="users">Quién puede entrar</string>
+    <string name="new_user">Dejar entrar a alguien</string>
+    <string name="new_password">Contraseña nueva</string>
+    <string name="user_admin">Puede cambiar los ajustes</string>
+    <string name="user_looks">Solo puede mirar</string>
+    <string name="check_updates">Buscar una versión nueva</string>
+    <string name="open_folder">Abrir la carpeta</string>
 </resources>

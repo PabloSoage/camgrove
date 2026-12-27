@@ -20,8 +20,8 @@ import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
 
 /** A view of a camera, of now or of a recording. After [close] it does nothing. */
-class View(camera: String, times: String?, main: Boolean, surface: Surface?, sound: Boolean) {
-    private var view = Native.open(camera, times, main, surface, sound)
+class View(camera: String, times: String?, main: Boolean, surface: Surface?, sound: Boolean, second: Boolean = false) {
+    private var view = Native.open(camera, times, main, second, surface, sound)
 
     @Synchronized
     private fun <T> with(other: T, what: (Long) -> T): T = if (view == 0L) other else what(view)

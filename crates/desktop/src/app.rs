@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use camgrove_core::{
     Action, Alert, CameraId, Encoding, Encodings, Health, Home, HomeInfo, Kind, Login, Maintenance, Moment, News,
-    Pairing, Problem, Quality, Recordings, Request, Response, Setting, Store, Target, Turn,
+    Pairing, Patrol, Problem, Quality, Recordings, Request, Response, Setting, Store, Target, Turn,
 };
 use eframe::egui::{self, Align, Color32, Layout, RichText, Ui, Vec2};
 use tokio::runtime::Runtime;
@@ -18,11 +18,13 @@ use crate::live::{Source, View};
 use crate::paint::{self, Canvas};
 use crate::rules::Rules;
 use crate::text::{t, with, word};
-use crate::{keep, sound};
+use crate::{keep, sound, update};
 
 const RED: Color32 = Color32::from_rgb(0xb3, 0x26, 0x1e);
 pub const SWITCHES: [Action; 3] = [Action::Email, Action::SirenOnAlarm, Action::Recording];
 const SIREN: Duration = Duration::from_secs(180);
+/// How long a camera records when it is told to.
+const RECORD: Duration = Duration::from_secs(60);
 
 /// Something to do in the window when an answer comes.
 type Then = Box<dyn FnOnce(&mut App) + Send>;
@@ -46,8 +48,26 @@ struct About {
     health: Option<Health>,
     presets: Vec<camgrove_core::Preset>,
     replies: Vec<(u32, String)>,
+    patrols: Vec<Patrol>,
+    /// Whether it has another lens, and whether it is the one seen.
+    lenses: (bool, bool),
+    /// When it was told to record by itself.
+    recording: Option<Instant>,
     extras: Extras,
     looking: bool,
+}
+
+/// What is known of newer versions of this program.
+#[derive(Default)]
+enum Newer {
+    #[default]
+    Nothing,
+    Looking,
+    UpToDate,
+    There(update::Update),
+    /// How much of it has come.
+    Coming(update::Update, u64),
+    Here(PathBuf),
 }
 
 struct Calendar {
@@ -86,6 +106,7 @@ pub struct App {
     chosen: Vec<CameraId>,
     rules: Rules,
     voice: Option<(CameraId, sound_stream::Microphone)>,
+    newer: Newer,
 }
 
 /// The microphone cannot go to another thread, and does not need to.
@@ -225,9 +246,12 @@ impl App {
             chosen: Vec::new(),
             rules: Rules::default(),
             voice: None,
+            newer: Newer::Nothing,
         };
         app.listen();
         app.refresh();
+        // Without a word if it cannot be: not every home has internet.
+        app.look_for_updates(false);
         Ok(app)
     }
 
@@ -319,6 +343,114 @@ impl App {
         });
     }
 
+    /// Does something that waits, and `then` in the window with what it gave.
+    fn wait<T: Send + 'static>(
+        &self,
+        what: impl FnOnce(&Sender<Then>) -> T + Send + 'static,
+        then: impl FnOnce(&mut Self, T) + Send + 'static,
+    ) {
+        let (say, window) = (self.say.clone(), self.window.clone());
+        self.runtime.spawn_blocking(move || {
+            let done = what(&say);
+            let _ = say.send(Box::new(move |app| then(app, done)));
+            window.request_repaint();
+        });
+    }
+
+    fn look_for_updates(&self, asked: bool) {
+        self.wait(
+            |_| update::check(),
+            move |app, found| {
+                app.newer = match found {
+                    Ok(Some(u)) => Newer::There(u),
+                    Ok(None) => Newer::UpToDate,
+                    Err(e) => {
+                        tracing::debug!("cannot look for updates: {e}");
+                        if asked {
+                            app.tell(t("update_failed").to_owned());
+                        }
+                        Newer::Nothing
+                    }
+                };
+            },
+        );
+    }
+
+    fn download(&mut self, new: update::Update) {
+        let (package, window) = (new.package.clone(), self.window.clone());
+        self.newer = Newer::Coming(new.clone(), 0);
+        self.wait(
+            move |say| {
+                let mut told = 0;
+                update::download(&package, &update::downloads(), |all| {
+                    if all - told > 1 << 20 {
+                        told = all;
+                        let _ = say.send(Box::new(move |app| {
+                            if let Newer::Coming(_, n) = &mut app.newer {
+                                *n = all;
+                            }
+                        }));
+                        window.request_repaint();
+                    }
+                })
+            },
+            |app, done| match done {
+                Ok(file) => app.newer = Newer::Here(file),
+                Err(e) => {
+                    app.tell(format!("{}: {e}", t("download_failed")));
+                    app.newer = Newer::There(new);
+                }
+            },
+        );
+    }
+
+    fn version(&mut self, ui: &mut Ui) {
+        ui.heading(with("version", &[env!("CARGO_PKG_VERSION")]));
+        let (mut look, mut take) = (false, None);
+        match &self.newer {
+            Newer::Looking => drop(ui.spinner()),
+            Newer::Nothing | Newer::UpToDate => {
+                ui.horizontal(|ui| {
+                    look = ui.button(t("check_updates")).clicked();
+                    if matches!(self.newer, Newer::UpToDate) {
+                        ui.label(t("up_to_date"));
+                    }
+                });
+            }
+            Newer::There(new) => {
+                ui.strong(with("update_available", &[&new.version]));
+                ui.label(&new.notes);
+                ui.horizontal(|ui| {
+                    if ui.button(t("download")).clicked() {
+                        take = Some(new.clone());
+                    }
+                    if ui.button(t("open_github")).clicked() {
+                        update::open(update::PAGE.as_ref());
+                    }
+                });
+            }
+            Newer::Coming(new, n) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("{}  {} MB", new.package.name, n >> 20));
+                });
+            }
+            Newer::Here(file) => {
+                ui.label(file.display().to_string());
+                if let (true, Some(folder)) = (ui.button(t("open_folder")).clicked(), file.parent()) {
+                    update::open(folder.as_os_str());
+                }
+            }
+        }
+        if look {
+            self.newer = Newer::Looking;
+            self.look_for_updates(true);
+        }
+        if let Some(new) = take {
+            self.download(new);
+        }
+    }
+
     fn name(&self, id: &CameraId) -> String {
         self.info.cameras.iter().find(|c| c.id == *id).map_or_else(|| id.to_string(), |c| c.name.clone())
     }
@@ -355,12 +487,23 @@ impl App {
                     Response::Presets(p) if still(app, &id) => app.about.presets = p,
                     _ => {}
                 });
+                let id = c.clone();
+                self.ask(Request::Patrols(c.clone()), move |app, r| match r {
+                    Response::Patrols(p) if still(app, &id) => app.about.patrols = p,
+                    _ => {}
+                });
+                let id = c.clone();
+                self.ask(Request::SecondLens(c.clone()), move |app, r| match r {
+                    Response::SecondLens(x) if still(app, &id) => app.about.lenses.0 = x,
+                    _ => {}
+                });
                 self.ask(Request::Replies(c.clone()), move |app, r| match r {
                     Response::Replies(x) if still(app, &c) => app.about.replies = x,
                     _ => {}
                 });
             }
             Page::Camera(_) => {
+                self.look_users(&c);
                 let id = c.clone();
                 self.ask(Request::Chimes(c.clone()), move |app, r| match r {
                     Response::Chimes(x) if still(app, &id) => app.about.extras.chimes = x,
@@ -400,6 +543,14 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn look_users(&self, c: &CameraId) {
+        let id = c.clone();
+        self.ask(Request::Users(c.device.clone()), move |app, r| match r {
+            Response::Users(u) if app.page == Page::Camera(id) => app.about.extras.users = Some(u),
+            _ => {}
+        });
     }
 
     /// Leaves open only these views, and opens those that are not.
@@ -626,18 +777,25 @@ impl App {
     }
 
     fn live(&mut self, ui: &mut Ui, id: &CameraId) {
-        let source = Source { camera: id.clone(), quality: Quality::Main, when: None };
-        self.see(&[source]);
+        let quality = if self.about.lenses.1 { Quality::Second } else { Quality::Main };
+        self.see(&[Source { camera: id.clone(), quality, when: None }]);
         let name = self.name(id);
         let Some(view) = self.views.first() else { return };
-        let more = if self.about.replies.is_empty() && self.about.presets.is_empty() { 60.0 } else { 104.0 };
+        let few = self.about.replies.is_empty() && self.about.presets.is_empty() && self.about.patrols.is_empty();
+        let more = if few { 60.0 } else { 104.0 };
         let size = Vec2::new(ui.available_width(), (ui.available_height() - more).max(120.0));
         let _ = Self::view(ui, view, size, &name);
         let mut go = None;
         let mut said = None;
         let mut orders = Vec::new();
         let mut talk = false;
+        let mut record = self.about.recording.is_some_and(|r| r.elapsed() < RECORD);
+        let mut told = false;
+        let mut lenses = self.about.lenses;
         ui.horizontal_wrapped(|ui| {
+            if lenses.0 {
+                switch(ui, &mut lenses.1, t("other_lens"));
+            }
             let mut sound = view.sound();
             if switch(ui, &mut sound, t("sound")) {
                 view.set_sound(sound);
@@ -647,7 +805,7 @@ impl App {
             talk = switch(ui, &mut talking, text);
             if ui.button(t("photo")).clicked() {
                 let to = file(&name, "jpg");
-                self.ask(Request::Photo(id.clone(), Quality::Main), move |app, r| {
+                self.ask(Request::Photo(id.clone(), quality), move |app, r| {
                     app.heard(&r);
                     if let Response::Photo(p) = r {
                         let saved =
@@ -665,6 +823,7 @@ impl App {
                     |()| if saving { to.display().to_string() } else { t("done").into() },
                 ));
             }
+            told = switch(ui, &mut record, t("record_there"));
             let one = || Target::These(vec![id.clone()]);
             for (action, text) in [(Action::Siren, t("siren")), (Action::Spotlight, t("light"))] {
                 ui.menu_button(text, |ui| {
@@ -706,6 +865,11 @@ impl App {
                     orders.push(Request::GoTo(id.clone(), p.id));
                 }
             }
+            for p in &mut self.about.patrols {
+                if switch(ui, &mut p.going, &format!("⟳ {}", p.name)) {
+                    orders.push(Request::Patrol(id.clone(), p.id, p.going));
+                }
+            }
             for (n, text) in &self.about.replies {
                 if ui.button(format!("💬 {text}")).clicked() {
                     orders.push(Request::Reply(id.clone(), *n));
@@ -717,6 +881,19 @@ impl App {
         }
         if let Some(s) = said {
             self.tell(s);
+        }
+        self.about.lenses.1 = lenses.1;
+        if told {
+            self.about.recording = record.then(Instant::now);
+            let seconds = if record { RECORD.as_secs() as u32 } else { 0 };
+            self.ask(Request::RecordNow(id.clone(), seconds), move |app, r| {
+                if let Response::Problem(_) = r {
+                    app.about.recording = None;
+                    app.heard(&r);
+                } else {
+                    app.tell(t(if record { "record_there_detail" } else { "done" }).to_owned());
+                }
+            });
         }
         if talk {
             self.talk(id);
@@ -999,6 +1176,8 @@ impl App {
             }
             ui.separator();
             self.hub(ui);
+            ui.separator();
+            self.version(ui);
         });
     }
 
@@ -1099,6 +1278,8 @@ impl App {
             ui.separator();
             advanced::documents(ui, id, &mut self.about.extras, &mut more);
             ui.separator();
+            advanced::users(ui, id, &mut self.about.extras, &mut more);
+            ui.separator();
             if let Some(h) = &self.about.health {
                 let disk = h.disk.map(|(all, free)| format!("{} / {} GB", free / 1000, all / 1000));
                 let lines = [
@@ -1114,6 +1295,23 @@ impl App {
             }
             if let Some(d) = self.info.devices.iter().find(|d| d.id == id.device) {
                 ui.label(format!("{}  {}  {}", d.model, d.firmware, d.host));
+                let mut anywhere = d.anywhere;
+                // Its only address may be its number: there is nothing to go back to.
+                let can = !camgrove_core::is_uid(&d.host);
+                if ui.add_enabled(can, egui::Checkbox::new(&mut anywhere, t("anywhere"))).changed() {
+                    orders.push(Request::Anywhere(id.device.clone(), anywhere));
+                }
+                ui.weak(t("anywhere_detail"));
+            }
+            if self.info.mail {
+                ui.menu_button(t("mail_here"), |ui| {
+                    ui.set_max_width(420.0);
+                    ui.label(t("mail_here_detail"));
+                    if ui.button(t("turn_on")).clicked() {
+                        orders.push(Request::MailHere(id.clone()));
+                        ui.close();
+                    }
+                });
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button(t("set_clock")).clicked() {
@@ -1136,7 +1334,15 @@ impl App {
         });
         orders.append(&mut more.requests);
         for request in orders {
-            self.order(request);
+            if let Request::ChangeUser(..) = request {
+                let c = id.clone();
+                self.ask(request, move |app, r| {
+                    app.heard(&r);
+                    app.look_users(&c);
+                });
+            } else {
+                self.order(request);
+            }
         }
         let still = |app: &Self, c: &CameraId| matches!(&app.page, Page::Camera(x) if x == c);
         // Only once.

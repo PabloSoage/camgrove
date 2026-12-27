@@ -79,6 +79,7 @@ sealed interface Place {
     data class CameraSettings(val camera: String) : Place
     data class Documents(val camera: String) : Place
     data class Document(val camera: String, val name: String, val canWrite: Boolean) : Place
+    data class Users(val device: String) : Place
     data object AddCamera : Place
     data class Groups(val name: String?) : Place
     data class Mode(val name: String?) : Place

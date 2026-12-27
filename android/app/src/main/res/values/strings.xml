@@ -134,7 +134,7 @@
     <string name="none_found">None found. You can write its address.</string>
     <string name="search_again">Search again</string>
     <string name="already_added">Already added</string>
-    <string name="address">Address</string>
+    <string name="address">Address or UID</string>
     <string name="user">User</string>
     <string name="password">Password</string>
     <string name="password_detail">The one of the camera, not that of the Reolink account. It is kept encrypted in this phone.</string>
@@ -360,4 +360,19 @@
     <string name="doc_router_ports">Open ports in the router (UPnP)</string>
     <string name="doc_ports">Ports</string>
     <string name="days_short" tools:ignore="UnusedResources">Sun Mon Tue Wed Thu Fri Sat</string>
+    <string name="record_there">Record in the camera</string>
+    <string name="record_there_detail">The camera records for one minute</string>
+    <string name="other_lens">Other lens</string>
+    <string name="patrols">Rounds</string>
+    <string name="anywhere">Also from outside, through Reolink</string>
+    <string name="anywhere_detail">When the camera is not in this network, the servers of Reolink say where it is, and may pass the video on. The protection is that of the camera, which is weak: with a hub it is better.</string>
+    <string name="mail_here">Alerts also while it sleeps</string>
+    <string name="mail_here_detail">For cameras with a battery. The camera will send its e-mails to the hub, which makes an alert with its photo of each. It stops sending them to where it did.</string>
+    <string name="users">Who can enter</string>
+    <string name="new_user">Let somebody in</string>
+    <string name="new_password">New password</string>
+    <string name="user_admin">Can change the settings</string>
+    <string name="user_looks">Can only look</string>
+    <string name="check_updates" tools:ignore="UnusedResources">Look for a new version</string>
+    <string name="open_folder" tools:ignore="UnusedResources">Open the folder</string>
 </resources>

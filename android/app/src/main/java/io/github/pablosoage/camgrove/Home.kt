@@ -181,8 +181,8 @@ object Home {
         }.awaitAll()
     }
 
-    suspend fun photo(camera: String, main: Boolean): ByteArray? =
-        bytes(ask(request("photo", camera, if (main) "main" else "sub")))
+    suspend fun photo(camera: String, main: Boolean, second: Boolean = false): ByteArray? =
+        bytes(ask(request("photo", camera, if (second) "second" else if (main) "main" else "sub")))
 
     suspend fun alertPhoto(alert: Long): Bitmap? {
         synchronized(alertPhotos) { alertPhotos[alert] }?.let { return it }

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -73,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -125,6 +127,7 @@ fun Video(
     sound: Boolean,
     modifier: Modifier = Modifier,
     closer: Boolean = true,
+    second: Boolean = false,
     onView: (View?) -> Unit = {},
     onTap: () -> Unit = {},
     onState: (Playing) -> Unit = {},
@@ -164,14 +167,14 @@ fun Video(
             },
         Alignment.Center,
     ) {
-        // Another quality is another decoder: it needs a new surface.
-        key(main) {
+        // Another quality, or lens, is another decoder: it needs a new surface.
+        key(main, second) {
             AndroidView(
                 factory = { context ->
                     SurfaceView(context).apply {
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
-                                view = View(camera, times, main, holder.surface, hear).also { give(it) }
+                                view = View(camera, times, main, holder.surface, hear, second).also { give(it) }
                             }
 
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) = Unit
@@ -287,6 +290,14 @@ fun LiveScreen(camera: String) {
     var moving by rememberSaveable { mutableStateOf(false) }
     var light by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Gallery.Video?>(null) }
+    var second by rememberSaveable { mutableStateOf(false) }
+    val lenses by produceState(false, camera) {
+        val answer = Home.ask(request("second_lens", camera))
+        value = answer.kind == "second_lens" && answer.value == true
+    }
+    // The camera stops by itself after a minute.
+    var there by remember { mutableStateOf(false) }
+    LaunchedEffect(there) { if (there) { delay(60_000); there = false } }
     val wide = fullScreen()
     val saved = stringResource(R.string.saved)
     val notSaved = stringResource(R.string.not_saved)
@@ -303,7 +314,7 @@ fun LiveScreen(camera: String) {
     DisposableEffect(camera) { onDispose { endSaving() } }
 
     val video = @Composable { modifier: Modifier ->
-        Video(camera, null, best, sound, modifier, onView = { if (it == null) endSaving(); view = it }) { state = it }
+        Video(camera, null, best, sound, modifier, second = second, onView = { if (it == null) endSaving(); view = it }) { state = it }
     }
     if (wide) return Box(Modifier.fillMaxSize().background(Color.Black)) {
         video(Modifier.fillMaxSize())
@@ -319,6 +330,7 @@ fun LiveScreen(camera: String) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             FilterChip(!best, { best = false }, { Text(stringResource(R.string.fluent)) })
             FilterChip(best, { best = true }, { Text(stringResource(R.string.best)) })
+            if (lenses) FilterChip(second, { second = !second }, { Text(stringResource(R.string.other_lens)) })
             Text(
                 realQuality(state), Modifier.weight(1f), textAlign = TextAlign.End,
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -336,7 +348,7 @@ fun LiveScreen(camera: String) {
                 TalkButton(camera) { talking -> if (talking) sound = true }
                 BigButton(Icons.Rounded.CameraAlt, R.string.photo) {
                     Home.scope.launch {
-                        val photo = Home.photo(camera, main = true)
+                        val photo = Home.photo(camera, main = true, second)
                         val good = photo != null && withContext(Dispatchers.IO) { Gallery.photo(context, camera, photo) }
                         context.say(if (good) saved else notSaved)
                     }
@@ -354,6 +366,14 @@ fun LiveScreen(camera: String) {
                             saving = video
                             if (video == null) context.say(notSaved)
                         }
+                    }
+                }
+                BigButton(Icons.Rounded.SdCard, R.string.record_there, on = there) {
+                    val on = !there
+                    Home.scope.launch {
+                        val problem = Home.ask(request("record_now", camera, if (on) 60 else 0)).problem
+                        if (problem == null) there = on
+                        context.say(problem?.let { Names.problem(it) } ?: if (on) R.string.record_there_detail else R.string.done)
                     }
                 }
                 BigButton(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, R.string.siren, on = sounding, color = Color(0xffb3261e)) {
@@ -493,6 +513,7 @@ private fun Movement(camera: String) {
                 }
             }
         }
+        Patrols(camera)
         var naming by remember { mutableStateOf(false) }
         Line(stringResource(R.string.save_place), icon = Icons.Rounded.Add, onClick = { naming = true })
         if (naming) {
@@ -500,6 +521,30 @@ private fun Movement(camera: String) {
                 val free = (1..64).first { id -> presets.none { it.first == id } }
                 Home.tell(request("save_preset", camera, JSONObject().put("id", free).put("name", name)))
             }
+        }
+    }
+}
+
+/** The rounds that it goes through by itself. */
+@Composable
+private fun Patrols(camera: String) {
+    val context = LocalContext.current
+    var look by remember { mutableIntStateOf(0) }
+    val rounds by produceState(emptyList<JSONObject>(), camera, look) {
+        val answer = Home.ask(request("patrols", camera))
+        if (answer.kind == "patrols") value = (answer.value as JSONArray).objects()
+    }
+    if (rounds.isEmpty()) return
+    Text(stringResource(R.string.patrols), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
+        rounds.forEach { r ->
+            val going = r.getBoolean("going")
+            FilterChip(going, {
+                Home.scope.launch {
+                    Home.ask(request("patrol", camera, r.getInt("id"), !going)).problem?.let { context.say(Names.problem(it)) }
+                    look++
+                }
+            }, { Text(r.getString("name")) })
         }
     }
 }

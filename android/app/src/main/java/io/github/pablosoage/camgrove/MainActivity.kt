@@ -49,6 +49,7 @@ import io.github.pablosoage.camgrove.ui.LockScreen
 import io.github.pablosoage.camgrove.ui.ModeScreen
 import io.github.pablosoage.camgrove.ui.Navigation
 import io.github.pablosoage.camgrove.ui.Place
+import io.github.pablosoage.camgrove.ui.UsersScreen
 import io.github.pablosoage.camgrove.ui.RecordedScreen
 import io.github.pablosoage.camgrove.ui.RecordingsScreen
 import io.github.pablosoage.camgrove.ui.SettingsTab
@@ -133,6 +134,7 @@ private fun Screens() {
             is Place.Recorded -> RecordedScreen(here.camera, here.start, here.end)
             is Place.Recordings -> RecordingsScreen(here.camera)
             is Place.CameraSettings -> CameraSettingsScreen(here.camera)
+            is Place.Users -> UsersScreen(here.device)
             is Place.Documents -> DocumentsScreen(here.camera)
             is Place.Document -> DocumentScreen(here.camera, here.name, here.canWrite)
             Place.AddCamera -> AddCameraScreen()

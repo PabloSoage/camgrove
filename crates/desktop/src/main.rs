@@ -10,6 +10,7 @@ mod paint;
 mod rules;
 mod sound;
 mod text;
+mod update;
 
 use eframe::egui;
 

@@ -178,6 +178,11 @@ fn quality(main: jboolean) -> Quality {
     if main != 0 { Quality::Main } else { Quality::Sub }
 }
 
+/// The same, of the other lens.
+fn second(quality: Quality) -> Quality {
+    if quality == Quality::Main { Quality::Second } else { Quality::SecondSub }
+}
+
 /// `from/to`, as the camera writes its times. Nothing is now.
 fn when(env: &mut JNIEnv, s: &JString) -> Result<Option<(Moment, Moment)>, String> {
     let Some(s) = text(env, s) else { return Ok(None) };
@@ -200,6 +205,7 @@ extern "system" fn Java_io_github_pablosoage_camgrove_Native_open(
     camera: JString,
     times: JString,
     main: jboolean,
+    other: jboolean,
     surface: JObject,
     sound: jboolean,
 ) -> jlong {
@@ -213,7 +219,8 @@ extern "system" fn Java_io_github_pablosoage_camgrove_Native_open(
         // SAFETY: both come from this very call, and it is a surface.
         unsafe { NativeWindow::from_surface(env.get_native_interface(), surface.as_raw()) }
     };
-    let source = Source { camera, quality: quality(main), when };
+    let quality = if other != 0 { second(quality(main)) } else { quality(main) };
+    let source = Source { camera, quality, when };
     match Player::start(runtime, home, source, window, sound != 0) {
         Ok(p) => Box::into_raw(Box::new(p)) as jlong,
         Err(_) => 0,

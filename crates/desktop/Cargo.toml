@@ -25,10 +25,13 @@ camgrove-core.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
 libc = "0.2"
+serde_json.workspace = true
 sys-locale = "0.3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+# Only to look for new versions.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(windows)'.dependencies]
 # Linked in (vcpkg.json, scripts/build-windows.ps1): one program, with nothing to install.

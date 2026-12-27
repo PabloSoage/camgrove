@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +44,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.pablosoage.camgrove.Home
 import io.github.pablosoage.camgrove.Names
@@ -47,11 +52,11 @@ import io.github.pablosoage.camgrove.R
 import io.github.pablosoage.camgrove.objects
 import io.github.pablosoage.camgrove.request
 import io.github.pablosoage.camgrove.strings
+import java.time.DayOfWeek
+import java.time.format.TextStyle
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.DayOfWeek
-import java.time.format.TextStyle
 
 /** The settings as the camera keeps them. */
 @Composable
@@ -290,5 +295,68 @@ fun Extras(camera: String, device: String) {
                 Line(name, onClick = put) { RadioButton(id == now, put) }
             }
         }
+    }
+}
+
+/** Who can enter a camera with its password. */
+@Composable
+fun UsersScreen(device: String) = Page(stringResource(R.string.users)) {
+    val context = LocalContext.current
+    var look by remember { mutableIntStateOf(0) }
+    var users by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<String?>(null) }
+    var renewing by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(look) {
+        val answer = Home.ask(request("users", device))
+        problem = answer.problem
+        users = (answer.value as? JSONArray)?.takeIf { answer.kind == "users" }?.objects().orEmpty()
+    }
+    fun change(what: JSONObject) = Home.scope.launch {
+        context.say(Home.ask(request("change_user", device, what)).problem?.let { Names.problem(it) } ?: R.string.done)
+        look++
+    }
+    problem?.let { Text(stringResource(Names.problem(it))) }
+    if (users == null) Text(stringResource(R.string.searching))
+    if (!users.isNullOrEmpty()) Section {
+        users.orEmpty().forEach { u ->
+            val name = u.getString("name")
+            val what = stringResource(if (u.getBoolean("admin")) R.string.user_admin else R.string.user_looks)
+            Line(name, detail = what, onClick = { renewing = name }) {
+                IconButton({ removing = name }) { Icon(Icons.Rounded.Delete, stringResource(R.string.remove)) }
+            }
+        }
+    }
+    removing?.let { name ->
+        Confirm("${stringResource(R.string.remove)}: $name?", stringResource(R.string.remove), { removing = null }) {
+            change(JSONObject().put("remove", name))
+        }
+    }
+    renewing?.let { name ->
+        AskText("${stringResource(R.string.new_password)}: $name", close = { renewing = null }) {
+            change(JSONObject().put("password", JSONArray(listOf(name, it))))
+        }
+    }
+    if (problem != null || users == null) return@Page
+    var name by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var admin by remember { mutableStateOf(false) }
+    Section(stringResource(R.string.new_user)) {
+        val wide = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        OutlinedTextField(name, { name = it }, wide, label = { Text(stringResource(R.string.user)) }, singleLine = true)
+        OutlinedTextField(
+            password, { password = it }, wide, label = { Text(stringResource(R.string.password)) }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+        )
+        SwitchLine(stringResource(R.string.user_admin), admin) { admin = it }
+        TextButton(
+            {
+                val user = JSONObject().put("name", name.trim()).put("admin", admin)
+                change(JSONObject().put("add", JSONArray(listOf(user, password))))
+                name = ""
+                password = ""
+            },
+            wide, enabled = name.isNotBlank() && password.isNotEmpty(),
+        ) { Text(stringResource(R.string.add)) }
     }
 }

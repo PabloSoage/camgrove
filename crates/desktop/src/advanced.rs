@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use camgrove_core::{CameraId, Chime, Field, Request};
+use camgrove_core::{CameraId, Chime, Field, Request, User, UserChange};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 
 use crate::text::{t, word};
@@ -19,6 +19,16 @@ pub struct Extras {
     pub chimes: Vec<Chime>,
     pub watch: Option<(bool, u32)>,
     pub scenes: Option<Scenes>,
+    pub users: Option<Vec<User>>,
+    /// Whoever is being let in, or whose password is being changed.
+    new: Newcomer,
+}
+
+#[derive(Default)]
+struct Newcomer {
+    name: String,
+    password: String,
+    admin: bool,
 }
 
 /// The one that is on, and all of them.
@@ -195,6 +205,44 @@ pub fn documents(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Or
         }
     });
     orders.look |= shown.fully_open() && about.documents.is_none();
+}
+
+/// Who can enter the device with its password.
+pub fn users(ui: &mut Ui, id: &CameraId, about: &mut Extras, orders: &mut Orders) {
+    let Some(users) = &about.users else { return };
+    ui.heading(t("users"));
+    let mut change = |c| orders.requests.push(Request::ChangeUser(id.device.clone(), c));
+    let new = &mut about.new;
+    for u in users {
+        ui.horizontal(|ui| {
+            ui.strong(&u.name);
+            ui.weak(t(if u.admin { "user_admin" } else { "user_looks" }));
+            ui.menu_button(t("new_password"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut new.password).password(true));
+                if ui.add_enabled(!new.password.is_empty(), egui::Button::new(t("save"))).clicked() {
+                    change(UserChange::Password(u.name.clone(), std::mem::take(&mut new.password)));
+                    ui.close();
+                }
+            });
+            ui.menu_button(t("remove"), |ui| {
+                if ui.button(format!("{}: {}", t("remove"), u.name)).clicked() {
+                    change(UserChange::Remove(u.name.clone()));
+                    ui.close();
+                }
+            });
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut new.name).hint_text(t("user")).desired_width(140.0));
+        let password = egui::TextEdit::singleline(&mut new.password).password(true).hint_text(t("password"));
+        ui.add(password.desired_width(140.0));
+        ui.checkbox(&mut new.admin, t("user_admin"));
+        let ready = !new.name.trim().is_empty() && !new.password.is_empty();
+        if ui.add_enabled(ready, egui::Button::new(t("new_user"))).clicked() {
+            let Newcomer { name, password, admin } = std::mem::take(new);
+            change(UserChange::Add(User { name: name.trim().to_owned(), admin }, password));
+        }
+    });
 }
 
 /// Chimes, a place to go back to, and the scenes of a hub.
