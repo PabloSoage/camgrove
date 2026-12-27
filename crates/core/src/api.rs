@@ -54,6 +54,10 @@ impl TryFrom<String> for CameraId {
 pub enum Problem {
     /// The camera or the hub is not there.
     Unreachable,
+    /// The servers of its maker do not answer for its number.
+    UnknownNumber,
+    /// It is not connected to the servers of its maker.
+    Offline,
     /// The user or the password are wrong.
     Login,
     /// The camera only wants its maker's account.
@@ -78,6 +82,8 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Unreachable => "it cannot be reached",
+            Self::UnknownNumber => "the servers of Reolink do not answer for that UID",
+            Self::Offline => "it is not connected to the internet",
             Self::Login => "the user or the password are wrong",
             Self::AccountDevice => "it only accepts its maker's account",
             Self::Unsupported => "it does not have this",
@@ -97,6 +103,8 @@ impl From<Error> for Problem {
     fn from(e: Error) -> Self {
         match e {
             Error::Connection(_) | Error::Timeout => Self::Unreachable,
+            Error::UnknownNumber => Self::UnknownNumber,
+            Error::Offline => Self::Offline,
             Error::Login => Self::Login,
             Error::AccountDevice => Self::AccountDevice,
             Error::Unsupported => Self::Unsupported,

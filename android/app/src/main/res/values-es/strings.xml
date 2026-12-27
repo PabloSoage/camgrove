@@ -56,6 +56,8 @@
     <string name="seen_package">Un paquete</string>
     <string name="seen_cry">Llora un bebé</string>
     <string name="problem_unreachable">No responde</string>
+    <string name="problem_unknown_number">Reolink no responde por ese UID: comprueba que está bien escrito</string>
+    <string name="problem_offline">Reolink lo conoce, pero no está conectado a internet o tiene el UID desactivado</string>
     <string name="problem_login">El usuario o la contraseña no son correctos</string>
     <string name="problem_account">Solo acepta la cuenta de Reolink</string>
     <string name="problem_unsupported">Esta cámara no lo tiene</string>

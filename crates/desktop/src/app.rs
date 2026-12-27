@@ -121,6 +121,8 @@ pub struct App {
 fn problem_text(p: Problem) -> String {
     let name = match p {
         Problem::Unreachable => "unreachable",
+        Problem::UnknownNumber => "unknown_number",
+        Problem::Offline => "offline",
         Problem::Login => "login",
         Problem::AccountDevice => "account_device",
         Problem::Unsupported => "unsupported",

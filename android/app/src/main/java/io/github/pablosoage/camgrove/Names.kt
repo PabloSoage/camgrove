@@ -197,6 +197,8 @@ object Names {
 
     fun problem(name: String): Int = when (name) {
         "unreachable" -> R.string.problem_unreachable
+        "unknown_number" -> R.string.problem_unknown_number
+        "offline" -> R.string.problem_offline
         "login" -> R.string.problem_login
         "account_device" -> R.string.problem_account
         "unsupported" -> R.string.problem_unsupported

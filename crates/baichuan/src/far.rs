@@ -30,9 +30,9 @@ const STEP: Duration = Duration::from_secs(6);
 /// Rounds without an answer before trying the relay too.
 const PATIENCE: u32 = 3;
 
-/// Whether this is the number of a camera, and not an address: 16 capital letters and digits.
+/// Whether this is the number of a camera, and not an address: 16 or 20 capital letters and digits.
 pub fn is_uid(host: &str) -> bool {
-    host.len() == 16
+    matches!(host.len(), 16 | 20)
         && host.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         && host.bytes().any(|b| b.is_ascii_digit())
 }
@@ -42,7 +42,11 @@ pub fn tidy_host(written: &str) -> String {
     let bare: String = written.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
     let number = bare.to_ascii_uppercase();
     // All start like this: a name of 16 letters is still a name.
-    if number.starts_with("9527") && is_uid(&number) { number } else { written.trim().to_owned() }
+    if ["952700", "952600"].iter().any(|s| number.starts_with(s)) && is_uid(&number) {
+        number
+    } else {
+        written.trim().to_owned()
+    }
 }
 
 fn address(of: &Element, name: &str) -> Option<SocketAddr> {
@@ -116,7 +120,7 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
 
     // Where it is looked after.
-    let query = message("C2M_Q", &format!("<uid>{uid}</uid>\n<family>4</family>\n<p>WIN</p>\n"));
+    let query = message("C2M_Q", &format!("<uid>{uid}</uid>\n<p>WIN</p>\n<r>4</r>\n"));
     let (register, relay) = until(
         &socket,
         |_| servers.iter().map(|s| (query.clone(), *s)).collect(),
@@ -128,7 +132,7 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
     )
     .await
     .map_err(|e| match e {
-        Error::Timeout => Error::Connection("nobody knows a camera with that number".into()),
+        Error::Timeout => Error::UnknownNumber,
         e => e,
     })?;
 
@@ -136,7 +140,7 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
     let cid = random();
     let own = own_address(register, socket.local_addr()?.port());
     let call = format!(
-        "<uid>{uid}</uid>\n{}{}<family>4</family>\n<p>WIN</p>\n<debug>0</debug>\n<cid>{cid}</cid>\n",
+        "<uid>{uid}</uid>\n{}{}<family>4</family>\n<p>WIN</p>\n<debug>0</debug>\n<r>3</r>\n<cid>{cid}</cid>\n",
         own.map(|a| place("cli", a)).unwrap_or_default(),
         relay.map(|a| place("relay", a)).unwrap_or_default(),
     );
@@ -150,7 +154,7 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
                 return None;
             }
             if said.number::<i32>("rsp").is_some_and(|r| r < 0) {
-                return Some(Err(Error::Connection("the camera is not connected to the internet".into())));
+                return Some(Err(Error::Offline));
             }
             let relay = address(said, "relay").or(relay);
             Some(Ok((said.number::<u32>("sid")?, address(said, "dev"), address(said, "dmap"), relay)))
@@ -243,7 +247,7 @@ mod tests {
         let servers = servers().await;
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
         // Of no camera.
-        let query = message("C2M_Q", "<uid>95270000ABCDEFGH</uid>\n<family>4</family>\n<p>WIN</p>\n");
+        let query = message("C2M_Q", "<uid>95270000ABCDEFGH</uid>\n<p>WIN</p>\n<r>4</r>\n");
         for s in &servers {
             socket.send_to(&query, s).await.unwrap();
         }

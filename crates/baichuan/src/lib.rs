@@ -38,6 +38,12 @@ pub enum Error {
     /// The camera is not there, or it stopped being.
     #[error("no connection with the camera: {0}")]
     Connection(String),
+    /// The servers of its maker do not answer for that number (UID).
+    #[error("nobody knows a camera with that number")]
+    UnknownNumber,
+    /// The servers of its maker know it, but it is not connected to them.
+    #[error("the camera is not connected to the internet")]
+    Offline,
     /// It takes too long.
     #[error("the camera does not answer")]
     Timeout,
