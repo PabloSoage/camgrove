@@ -35,10 +35,16 @@ struct DeviceScreen: View {
         Section {
             ForEach(home.cameras.filter { $0.device == id }) { c in
                 NavigationLink { CameraSettings(camera: c) } label: {
-                    LabeledContent(c.name, value: t(c.online ? "connected" : "offline"))
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(c.name)
+                            Text(t(c.online ? "connected" : "offline")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button { removing = c } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).accessibilityLabel("\(t("remove_camera")): \(c.name)")
+                    }
                 }
-                .swipeActions { Button(t("remove")) { removing = c }.tint(.alarm) }
-                .contextMenu { Button(t("remove_camera"), role: .destructive) { removing = c } }
             }
         } header: { Text(t("cameras")) } footer: { if device.recorder { Text(t("free_channel")) } }
         if !device.hidden.isEmpty {

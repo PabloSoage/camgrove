@@ -26,6 +26,17 @@ final class WalkTests: XCTestCase {
         field.typeText(text)
     }
 
+    /// A slow machine loses a touch now and then: whoever sees that nothing changed touches again.
+    private func open(tab name: String) {
+        let tab = app.tabBars.buttons[name]
+        for _ in 0..<3 {
+            tab.tap()
+            let there = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: tab)
+            if XCTWaiter().wait(for: [there], timeout: 5) == .completed { return }
+        }
+        XCTFail("\(name) does not open")
+    }
+
     func testTheCamerasOfADemo() {
         // To see all that is wrong at once.
         continueAfterFailure = true
@@ -84,13 +95,13 @@ final class WalkTests: XCTestCase {
         wait(for: [on], timeout: 20)
         shot("6b-email")
 
-        app.tabBars.buttons["Alerts"].tap()
+        open(tab: "Alerts")
         XCTAssert(app.cells.firstMatch.waitForExistence(timeout: 40), "no alert came")
         sleep(2)
         shot("7-alerts")
 
         // An NVR as well, next to the camera.
-        app.tabBars.buttons["Settings"].tap()
+        open(tab: "Settings")
         app.buttons["Add another"].firstMatch.tap()
         type("127.0.0.1:9311", in: app.textFields["address"])
         type("secret", in: app.secureTextFields["password"])
@@ -110,11 +121,17 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.staticTexts["Cameras"].firstMatch.waitForExistence(timeout: 10))
         sleep(2)
         shot("8b-nvr")
+        app.buttons["Remove from here: Yard 2"].firstMatch.tap()
+        app.alerts.buttons["Remove from here"].tap()
+        let back = app.buttons["Bring back"].firstMatch
+        XCTAssert(back.waitForExistence(timeout: 15))
+        back.tap()
+        XCTAssert(app.buttons["Remove from here: Yard 2"].waitForExistence(timeout: 15))
         app.swipeUp()
         sleep(1)
         shot("8c-nvr")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.tabBars.buttons["Cameras"].tap()
+        open(tab: "Cameras")
         XCTAssert(card.waitForExistence(timeout: 10))
         card.tap()
         app.buttons["Detection"].firstMatch.tap()
