@@ -1,0 +1,71 @@
+# The app for iPhone and iPad, as XcodeGen reads it: the project itself is made from this. On a Mac:
+#
+#   ios/build.sh sim        # the core and the texts, for a simulator (or: device)
+#   cd ios && xcodegen generate && open Camgrove.xcodeproj
+name: Camgrove
+options:
+  bundleIdPrefix: io.github.pablosoage
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Camgrove:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: build/texts
+        buildPhase: resources
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Camgrove
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, es]
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        # The links that give access to a hub.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.pablosoage.camgrove
+            CFBundleURLSchemes: [camgrove]
+        NSLocalNetworkUsageDescription: To reach your cameras, which are in this network.
+        NSMicrophoneUsageDescription: To talk through a camera when you press the button.
+        NSPhotoLibraryAddUsageDescription: To leave in your library the photos and videos that you save.
+        NSFaceIDUsageDescription: To ask that it is you before opening, if you turn it on.
+        # The sound of a camera goes on with the screen off.
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.pablosoage.camgrove
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/camgrove.h
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/lib"
+        OTHER_LDFLAGS: "$(inherited) -lcamgrove_ios -framework Security -lc++"
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # Installed with AltStore, SideStore or Xcode, which sign it with the Apple ID of each one.
+        CODE_SIGN_STYLE: Automatic
+  CamgroveUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Camgrove
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.pablosoage.camgrove.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+schemes:
+  Camgrove:
+    build:
+      targets:
+        Camgrove: all
+    test:
+      targets:
+        - CamgroveUITests

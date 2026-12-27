@@ -1,12 +1,20 @@
 {
   "name": "camgrove",
-  "description": "FFmpeg's decoders, with those of the graphics card, linked in the Windows program",
+  "description": "FFmpeg's decoders, with those of the graphics card, linked in the desktop programs",
   "dependencies": [
     {
       "name": "ffmpeg",
       "default-features": false,
       "features": [
-        "avcodec"
+        "avcodec",
+        {
+          "name": "nvcodec",
+          "platform": "linux"
+        },
+        {
+          "name": "vaapi",
+          "platform": "linux"
+        }
       ]
     }
   ],

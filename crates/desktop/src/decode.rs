@@ -1,5 +1,5 @@
-//! FFmpeg decodes: the video in the graphics card if it can (D3D11VA in Windows, VA-API or NVDEC in
-//! Linux), and the sound. From glidedesk, of the same author.
+//! FFmpeg decodes: the video in the graphics card if it can (D3D11VA in Windows, VideoToolbox in
+//! macOS, VA-API or NVDEC in Linux), and the sound. From glidedesk, of the same author.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -12,7 +12,10 @@ use crate::paint::Picture;
 #[cfg(windows)]
 const CARDS: &[(ff::AVHWDeviceType, ff::AVPixelFormat)] =
     &[(ff::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA, ff::AVPixelFormat::AV_PIX_FMT_D3D11)];
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const CARDS: &[(ff::AVHWDeviceType, ff::AVPixelFormat)] =
+    &[(ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX, ff::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX)];
+#[cfg(not(any(windows, target_os = "macos")))]
 const CARDS: &[(ff::AVHWDeviceType, ff::AVPixelFormat)] = &[
     (ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, ff::AVPixelFormat::AV_PIX_FMT_VAAPI),
     (ff::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, ff::AVPixelFormat::AV_PIX_FMT_CUDA),

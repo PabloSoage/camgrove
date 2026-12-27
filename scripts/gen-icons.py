@@ -4,6 +4,8 @@ Needs rsvg-convert (in Windows, the one of WSL is used) and Pillow. Writes:
   assets/logo/camgrove.ico        icon of the Windows programs (16-256 px)
   assets/logo/camgrove-64.rgba    64x64 RGBA pixels for the window
   assets/logo/camgrove-512.png    for the README and the stores
+  assets/logo/camgrove-1024.png   for macOS
+  ios/Sources/Assets.xcassets/... for iOS, which cuts the corners by itself
 
 The adaptive icon of Android is vector XML (android/app/src/main/res) and repeats the shapes by hand.
 """
@@ -15,14 +17,18 @@ import subprocess
 
 from PIL import Image
 
-LOGO = pathlib.Path(__file__).resolve().parent.parent / "assets" / "logo"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LOGO = ROOT / "assets" / "logo"
 TOOL = ["rsvg-convert"] if shutil.which("rsvg-convert") else ["wsl", "-e", "rsvg-convert"]
 
 
-def render(size: int) -> Image.Image:
+def render(size: int, square: bool = False) -> Image.Image:
+    drawing = (LOGO / "camgrove.svg").read_bytes()
+    if square:
+        drawing = drawing.replace(b' rx="112"', b"")
     drawn = subprocess.run(
         [*TOOL, "-w", str(size), "-h", str(size)],
-        input=(LOGO / "camgrove.svg").read_bytes(),
+        input=drawing,
         check=True,
         capture_output=True,
     )
@@ -38,6 +44,9 @@ def main() -> None:
     )
     (LOGO / "camgrove-64.rgba").write_bytes(images[4].tobytes())
     render(512).save(LOGO / "camgrove-512.png", optimize=True)
+    render(1024).save(LOGO / "camgrove-1024.png", optimize=True)
+    ios = ROOT / "ios" / "Sources" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
+    render(1024, square=True).convert("RGB").save(ios, optimize=True)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,8 @@ fn folder() -> PathBuf {
     }
     let base = if cfg!(windows) {
         var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
     } else {
         var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
     };

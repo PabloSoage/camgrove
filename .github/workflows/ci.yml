@@ -68,6 +68,7 @@ jobs:
         with:
           path: ~/AppData/Local/vcpkg/archives
           key: vcpkg-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-
       - name: The vcpkg of vcpkg.json
         run: |
           $baseline = (Get-Content vcpkg.json | ConvertFrom-Json).'builtin-baseline'
@@ -96,3 +97,102 @@ jobs:
       # One processor is enough to know that it builds.
       - run: ./gradlew -Pabi=arm64-v8a :app:testDebugUnitTest :app:lintRelease :app:assembleRelease --console=plain
         working-directory: android
+
+  # As it is released: with FFmpeg inside. It is opened where there is no screen, with simulated cameras.
+  linux-desktop:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-
+      - run: >
+          sudo apt-get update -qq && sudo apt-get install -y -qq nasm autoconf automake libtool pkg-config libdrm-dev
+          libasound2-dev libclang-dev xvfb imagemagick ffmpeg libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+      - run: scripts/build-desktop.sh --locked
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      - run: cargo build -p camgrove --locked
+      - name: What it needs of the system
+        run: ldd target/release/camgrove-desktop; if ldd target/release/camgrove-desktop | grep -E "libav|not found"; then exit 1; fi
+      - name: Open it
+        run: |
+          mkdir -p target/check && cd target/check
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=15 -t 10 -c:v libx264 -g 30 -pix_fmt yuv420p v.h264
+          ../debug/camgrove demo --port 9310 --video v.h264 --size 640x360 >demo.txt & sleep 2
+          export CAMGROVE_FOLDER="$PWD/folder" CAMGROVE_CONFIG="$PWD/folder/home" CAMGROVE_PASSWORD=secret
+          mkdir -p folder && ../debug/camgrove add 127.0.0.1 --port 9310
+          xvfb-run -s "-screen 0 1280x800x24" bash -c '../release/camgrove-desktop 2>app.log & app=$!; sleep 10; import -window root linux.png; kill -0 $app'
+          cat app.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: check-linux
+          path: |
+            target/check/*.png
+            target/check/*.log
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-macos-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-macos-
+      - run: brew install nasm ffmpeg
+      - run: scripts/build-desktop.sh clippy --locked
+      - run: scripts/build-desktop.sh test --locked
+      - run: cargo test --workspace --exclude camgrove-desktop --locked
+      - run: scripts/build-desktop.sh --locked && cargo build --release -p camgrove --locked && scripts/package-macos.sh
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      - name: Open it
+        run: |
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=15 -t 10 -c:v libx264 -g 30 -pix_fmt yuv420p v.h264
+          DEMO="--video v.h264" scripts/check-macos.sh target/check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: check-macos
+          path: target/check
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: brew install xcodegen ffmpeg
+      - run: cargo build -p camgrove --locked
+      - run: ios/build.sh sim --locked
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      - name: Use it in a simulator
+        run: |
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=15 -t 10 -c:v libx264 -g 30 -pix_fmt yuv420p v.h264
+          DEMO="--video $PWD/v.h264" ios/check.sh build/check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: check-ios
+          path: ios/build/check

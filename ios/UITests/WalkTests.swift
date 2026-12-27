@@ -1,0 +1,65 @@
+import XCTest
+
+/// The app used as a person does, with the cameras of `camgrove demo` (ios/check.sh).
+final class WalkTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    private func shot(_ name: String) {
+        let folder = ProcessInfo.processInfo.environment["CHECK_DIR"] ?? NSTemporaryDirectory()
+        let to = URL(fileURLWithPath: folder).appendingPathComponent("\(name).png")
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: to)
+    }
+
+    private func type(_ text: String, in field: XCUIElement) {
+        XCTAssert(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText(text)
+    }
+
+    func testTheCamerasOfADemo() {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        app.buttons["Add a camera"].firstMatch.tap()
+        type("127.0.0.1:9310", in: app.textFields["address"])
+        type("secret", in: app.secureTextFields["password"])
+        shot("1-add")
+        app.swipeUp()
+        app.buttons["add"].tap()
+
+        let card = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '/0'")).firstMatch
+        XCTAssert(card.waitForExistence(timeout: 30))
+        sleep(3)
+        shot("2-cameras")
+        card.tap()
+        let measured = app.staticTexts["measured"]
+        XCTAssert(measured.waitForExistence(timeout: 20))
+        app.buttons["Best quality"].tap()
+        sleep(4)
+        shot("3-live")
+        XCTAssert(measured.label.contains("fps"), measured.label)
+        app.buttons["Sound"].tap()
+        sleep(2)
+        app.buttons["Record in the camera"].tap()
+        sleep(1)
+        shot("4-buttons")
+        app.navigationBars.buttons.element(boundBy: 1).tap()
+        XCTAssert(app.staticTexts["Image"].firstMatch.waitForExistence(timeout: 20))
+        shot("5-settings")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.buttons["Siren in all"].tap()
+        XCTAssert(app.buttons["Sound the siren"].waitForExistence(timeout: 5))
+        shot("6-sirens")
+        app.buttons["Sound the siren"].tap()
+        XCTAssert(app.buttons["Stop the sirens"].waitForExistence(timeout: 10))
+        app.buttons["Stop the sirens"].tap()
+
+        app.tabBars.buttons["Alerts"].tap()
+        XCTAssert(app.cells.firstMatch.waitForExistence(timeout: 40), "no alert came")
+        sleep(2)
+        shot("7-alerts")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}

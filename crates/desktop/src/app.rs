@@ -180,7 +180,8 @@ fn time(m: Moment) -> String {
 /// Where photos and videos are left.
 fn file(name: &str, kind: &str) -> PathBuf {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-    let folder = PathBuf::from(home).join(if kind == "mp4" { "Videos" } else { "Pictures" }).join("Camgrove");
+    let videos = if cfg!(target_os = "macos") { "Movies" } else { "Videos" };
+    let folder = PathBuf::from(home).join(if kind == "mp4" { videos } else { "Pictures" }).join("Camgrove");
     let _ = std::fs::create_dir_all(&folder);
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
     folder.join(format!("{clean} {}.{kind}", jiff::Zoned::now().strftime("%Y-%m-%d %H.%M.%S")))
