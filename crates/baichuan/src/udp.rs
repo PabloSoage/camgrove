@@ -139,6 +139,15 @@ struct Sent {
     times: u8,
 }
 
+/// A datagram for the log: its numbers, never what is inside.
+fn told(data: &[u8]) -> String {
+    match word(data, 0) {
+        Some(HELLO) => read_hello(data)
+            .map_or("unreadable".into(), |e| e.children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" ")),
+        _ => format!("{:08x?} of {}", (0..7).map_while(|i| word(data, i * 4)).collect::<Vec<_>>(), data.len()),
+    }
+}
+
 /// One of the two ends of a conversation.
 pub(crate) struct Link {
     socket: UdpSocket,
@@ -178,6 +187,7 @@ impl Link {
 
     async fn send(&mut self, data: &[u8]) {
         self.count = self.count.wrapping_add(1);
+        tracing::trace!("-> {}", told(data));
         if self.lose.is_none_or(|n| !self.count.is_multiple_of(n)) {
             // What does not arrive is sent again: a network that is not there now may come back.
             let _ = self.socket.send_to(data, self.peer).await;
@@ -270,6 +280,7 @@ impl Link {
 
     /// Takes what came. Nothing if the other has ended.
     async fn take(&mut self, data: &[u8], ready: &mut Vec<u8>, heard: &mut bool) -> Option<()> {
+        tracing::trace!("<- {}", told(data));
         let (Some(magic), mine) = (word(data, 0), word(data, 4) == Some(self.own)) else { return Some(()) };
         match magic {
             DATA if mine => {

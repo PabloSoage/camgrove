@@ -5,8 +5,9 @@
 A light client for Reolink cameras, written in Rust, for Android, iOS, Windows, macOS and Linux. It is meant for phones
 that are no longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
 
-> **Not yet tried with a real camera**, only with simulated ones that speak the same protocol. There are no releases
-> yet: it has to be built.
+> **Tried with one real recorder so far**, an RLN8-410 with five cameras, from outside and by its UID: entering, live
+> video, photos and reading its settings. Everything else has only been tried with simulated cameras that speak the same
+> protocol. There are no releases yet: it has to be built.
 
 ## What it does
 
@@ -58,7 +59,8 @@ with one tap.
 
 **Without a hub**, a camera can also be reached from outside by its UID, through Reolink's servers, as the official app
 does. It is off until it is turned on for each camera, or the camera is added by its UID. The protection is then only that
-of the camera: see [SECURITY.md](SECURITY.md).
+of the camera: see [SECURITY.md](SECURITY.md). When Reolink's relay has to pass it on, each connection carries some
+2 Mbit/s: enough for the fluent picture of every camera at once, as each has its own, but not for the best quality.
 
 ## What it does not do
 

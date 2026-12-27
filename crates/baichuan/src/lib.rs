@@ -18,6 +18,7 @@ mod more;
 mod ptz;
 mod recordings;
 pub mod settings;
+mod sps;
 mod talk;
 mod udp;
 pub mod xml;

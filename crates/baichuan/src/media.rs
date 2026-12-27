@@ -4,6 +4,8 @@
 use bytes::{Buf, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 
+use crate::sps;
+
 /// How the video is compressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +52,8 @@ const MAX_FRAME: usize = 8 << 20;
 pub struct Parser {
     buf: BytesMut,
     codec: Option<VideoCodec>,
+    /// The size of the pictures, once it is known.
+    size: Option<(u32, u32)>,
     /// Bytes thrown away because they were nothing known.
     pub skipped: u64,
 }
@@ -110,6 +114,7 @@ impl Parser {
                         return None;
                     }
                     let info = Media::Info { width: u32_at(b, 8), height: u32_at(b, 12), fps: b[17] };
+                    self.size = Some((u32_at(b, 8), u32_at(b, 12)));
                     self.buf.advance(32);
                     return Some(info);
                 }
@@ -135,6 +140,14 @@ impl Parser {
                         self.codec = codec_of(&b[start..start + len]).or(Some(said));
                     }
                     let codec = self.codec.unwrap_or(said);
+                    // Recorders do not say it apart. Then it goes before the picture, which waits here.
+                    if key
+                        && self.size.is_none()
+                        && let Some((width, height)) = sps::size(codec, &b[start..start + len])
+                    {
+                        self.size = Some((width, height));
+                        return Some(Media::Info { width, height, fps: 0 });
+                    }
                     let data = self.take(start, len, whole);
                     return Some(Media::Video { codec, key, micros, data });
                 }

@@ -35,6 +35,8 @@ pub struct Model {
     pub name: String,
     /// How many channels it has.
     pub channels: u8,
+    /// How many of them, the last ones, have no camera.
+    pub vacant: u8,
     /// The password of `admin`.
     pub password: String,
     /// Its photo.
@@ -64,6 +66,7 @@ impl Default for Model {
         Self {
             name: "Mock".into(),
             channels: 1,
+            vacant: 0,
             password: "secret".into(),
             photo: photo.into(),
             video: Arc::new(video),
@@ -414,6 +417,8 @@ pub enum Way {
     Direct,
     /// Only through the relay.
     Relay,
+    /// Only through the relay too, as recorders do: it is told apart, and the call is taken at once.
+    RelayApart,
     /// It is not connected.
     Off,
 }
@@ -438,6 +443,13 @@ async fn know(socket: UdpSocket, state: Arc<State>, uid: String, way: Way) -> Op
                 format!("<R2C_C_R><cid>{cid}</cid><rsp>-3</rsp></R2C_C_R>")
             } else if let Some(told) = calls.get(&cid) {
                 told.clone()
+            } else if way == Way::RelayApart {
+                let own = UdpSocket::bind((at.ip(), 0)).await.ok()?;
+                let relay = place("relay", own.local_addr().ok()?.port());
+                let (sid, did) = (7000 + cid % 1000, 500 + calls.len() as u32);
+                sessions.spawn(answer_call(own, state.clone(), (sid, cid, did), "relay", true));
+                calls.insert(cid, format!("<R2C_C_R>{relay}<sid>{sid}</sid><rsp>0</rsp></R2C_C_R>"));
+                format!("<R2C_T><sid>{sid}</sid><cid>{cid}</cid><rsp>0</rsp></R2C_T>")
             } else {
                 let own = UdpSocket::bind((at.ip(), 0)).await.ok()?;
                 // Nobody answers at the discard port.
@@ -445,7 +457,7 @@ async fn know(socket: UdpSocket, state: Arc<State>, uid: String, way: Way) -> Op
                 let (outside, relay) = if way == Way::Direct { (port, 9) } else { (9, port) };
                 let (sid, did) = (7000 + cid % 1000, 500 + calls.len() as u32);
                 let kind = if way == Way::Direct { "map" } else { "relay" };
-                sessions.spawn(answer_call(own, state.clone(), (sid, cid, did), kind));
+                sessions.spawn(answer_call(own, state.clone(), (sid, cid, did), kind, false));
                 let ways = [place("dev", 9), place("dmap", outside), place("relay", relay)].concat();
                 let told = format!("<R2C_T><sid>{sid}</sid><cid>{cid}</cid>{ways}</R2C_T>");
                 calls.entry(cid).or_insert(told).clone()
@@ -454,10 +466,20 @@ async fn know(socket: UdpSocket, state: Arc<State>, uid: String, way: Way) -> Op
             continue;
         };
         let _ = socket.send_to(&udp::hello(&format!("<P2P>{answer}</P2P>")), from).await;
+        let later = said.find("C2R_C").and_then(|c| calls.get(&c.number::<u32>("cid")?));
+        if let Some(later) = later.filter(|_| way == Way::RelayApart) {
+            let _ = socket.send_to(&udp::hello(&format!("<P2P>{later}</P2P>")), from).await;
+        }
     }
 }
 
-async fn answer_call(own: UdpSocket, state: Arc<State>, (sid, cid, did): (u32, u32, u32), kind: &str) -> Option<()> {
+async fn answer_call(
+    own: UdpSocket,
+    state: Arc<State>,
+    (sid, cid, did): (u32, u32, u32),
+    kind: &str,
+    at_once: bool,
+) -> Option<()> {
     let ids = format!("<sid>{sid}</sid><conn>{kind}</conn><cid>{cid}</cid><did>{did}</did>");
     let mut buf = vec![0; 2048];
     let caller = loop {
@@ -466,13 +488,20 @@ async fn answer_call(own: UdpSocket, state: Arc<State>, (sid, cid, did): (u32, u
         if said.number::<u32>("sid") != Some(sid) || said.get("conn") != Some(kind) {
             continue;
         }
-        if said.find("C2D_T").is_some() {
+        if said.find("C2D_T").is_some() && !at_once {
             own.send_to(&udp::hello(&format!("<P2P><D2C_T>{ids}</D2C_T></P2P>")), from).await.ok()?;
-        } else if said.find("C2D_A").is_some() {
+        } else if at_once || said.find("C2D_A").is_some() {
             own.send_to(&udp::hello(&format!("<P2P><D2C_CFM>{ids}<rsp>0</rsp></D2C_CFM></P2P>")), from).await.ok()?;
             break from;
         }
     };
+    if at_once {
+        // Whoever accepts what was taken already is lost: it changes to a way that nobody hears.
+        let (len, _) = own.peek_from(&mut buf).await.ok()?;
+        if udp::read_hello(&buf[..len]).is_some_and(|said| said.find("C2D_A").is_some()) {
+            return None;
+        }
+    }
     let link = udp::Link::new(own, caller, did, cid);
     let (here, there) = tokio::io::duplex(1 << 20);
     let bye = format!("<P2P><D2C_DISC><cid>{cid}</cid><did>{did}</did></D2C_DISC></P2P>");
@@ -561,7 +590,16 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                     let kind = if state.model.channels > 1 { "nvr" } else { "ipc" };
                     let n = state.model.channels;
                     let info = format!("<type>{kind}</type>\n<channelNum>{n}</channelNum>");
-                    packet(cmd, id, 200, &[], &sealed(&xml::body("DeviceInfo", &info)))
+                    let mut all = packet(cmd, id, 200, &[], &sealed(&xml::body("DeviceInfo", &info)));
+                    if n > 1 {
+                        let told = (0..n).map(|c| {
+                            let there = if c < n - state.model.vacant { "connect" } else { "none" };
+                            format!("<ChannelInfo><channelId>{c}</channelId><state>{there}</state></ChannelInfo>")
+                        });
+                        let told = xml::body("ChannelInfoList", &told.collect::<String>());
+                        all.extend(packet(cmd::CHANNELS, 251, 200, &[], &sealed(&told)));
+                    }
+                    all
                 }
                 _ if !entered => return Err(Error::Login),
                 cmd::EVENTS => {

@@ -508,7 +508,7 @@ impl Fleet {
                 anywhere: device.uid.is_some() || is_uid(&device.login.host),
                 problem: state.now.as_ref().and_then(|s| s.as_ref().err().copied()),
             });
-            for (channel, name) in state.names.iter().enumerate() {
+            for (channel, name) in state.names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
                 let id = CameraId { device: id.clone(), channel: channel as u8 };
                 home.cameras.push(CameraInfo { id, name: name.clone(), online: camera.is_some() || state.rests });
             }
@@ -543,6 +543,14 @@ impl Fleet {
         let state = tokio::time::timeout(wait, state.wait_for(|s| s.now.is_some())).await;
         let state = state.map_err(|_| Problem::Unreachable)?.map_err(|_| Problem::Unknown)?;
         state.now.clone().unwrap_or(Err(Problem::Unreachable))
+    }
+
+    /// How to enter a device by its number.
+    fn login_outside(&self, id: &CameraId) -> Option<Login> {
+        let devices = lock(&self.0.devices);
+        let device = devices.get(&id.device)?;
+        let host = device.uid.clone().or_else(|| Some(device.login.host.clone()).filter(|h| is_uid(h)))?;
+        Some(Login { host, ..device.login.clone() })
     }
 
     /// Does the same to many cameras at once, so that a slow one does not hold the others.
@@ -632,7 +640,17 @@ impl Fleet {
         if let Some(from) = slot.as_ref().and_then(Relay::join) {
             return Ok(from);
         }
-        let relay = Relay::start(self.camera(id).await?.live(id.channel, quality).await?);
+        let mut camera = self.camera(id).await?;
+        if camera.relayed()
+            && let Some(login) = self.login_outside(id)
+        {
+            match Camera::connect_outside(&login).await {
+                Ok(own) => camera = own,
+                // Better a slow one than none: it may not take more connections.
+                Err(e) => tracing::debug!("no connection only for a video: {e}"),
+            }
+        }
+        let relay = Relay::start(camera.live(id.channel, quality).await?);
         let from = relay.join().ok_or(Problem::Unreachable)?;
         *slot = Some(relay);
         Ok(from)
@@ -777,10 +795,20 @@ fn random_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The names of the cameras of a device, by channel. Those of the channels without a camera are empty.
 async fn names(camera: &Camera) -> Vec<String> {
-    let mut names = Vec::new();
-    for channel in 0..camera.device().channels {
-        names.push(camera.channel_name(channel).await);
+    let vacant = camera.vacant().await;
+    let mut asked = tokio::task::JoinSet::new();
+    let mut names = vec![String::new(); camera.device().channels.into()];
+    for channel in (0..camera.device().channels).filter(|c| !vacant.contains(c)) {
+        let camera = camera.clone();
+        asked.spawn(async move { (channel, camera.channel_name(channel).await) });
+    }
+    while let Some(answer) = asked.join_next().await {
+        if let Ok((channel, name)) = answer {
+            // One without a name is still a camera.
+            names[usize::from(channel)] = if name.is_empty() { (channel + 1).to_string() } else { name };
+        }
     }
     names
 }

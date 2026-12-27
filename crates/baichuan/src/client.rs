@@ -30,6 +30,8 @@ const KEEP_ALIVE: Duration = Duration::from_secs(25);
 /// The device itself, and not one of its channels.
 const DEVICE: u8 = 250;
 const PUSHES: u8 = 251;
+/// How long to wait for a recorder to say what channels it uses.
+const VACANT: Duration = Duration::from_secs(2);
 /// Pictures waiting to be drawn before starting to leave some out: about two seconds.
 const WAITING: usize = 60;
 const MAX_PICTURE: usize = 16 << 20;
@@ -157,6 +159,8 @@ struct Shared {
     closed: AtomicBool,
     events: broadcast::Sender<Event>,
     names: Mutex<HashMap<u8, String>>,
+    /// The channels of a recorder where there is no camera, once it says them.
+    vacant: watch::Sender<Option<Vec<u8>>>,
     gone: watch::Sender<bool>,
     /// Whoever watches may have stopped to look: silence does not mean that the camera is gone.
     patient: AtomicBool,
@@ -173,6 +177,7 @@ pub struct Camera {
     shared: Arc<Shared>,
     device: Arc<Device>,
     sleeps: bool,
+    relayed: bool,
     _tasks: Arc<Tasks>,
 }
 
@@ -248,6 +253,11 @@ impl Camera {
                 entered => return entered,
             }
         }
+        Self::connect_outside(login).await
+    }
+
+    /// The same by its number, without looking for it in this network first.
+    pub async fn connect_outside(login: &Login) -> Result<Self, Error> {
         #[cfg(feature = "mock")]
         let ask = *crate::mock::KNOWS.lock().unwrap();
         #[cfg(not(feature = "mock"))]
@@ -257,11 +267,11 @@ impl Camera {
 
     /// Through the servers of its maker. For the tests, through another.
     async fn connect_far(login: &Login, ask: Option<std::net::SocketAddr>) -> Result<Self, Error> {
-        let (stream, nonce) = far::connect(&login.host, ask).await?;
+        let (stream, nonce, relayed) = far::connect(&login.host, ask).await?;
         let camera = Self::over_udp(stream, nonce, login).await?;
         // From afar all of them come this way, also those that are always on.
-        let sleeps = camera.battery(0).await.is_ok();
-        Ok(Self { sleeps, ..camera })
+        let sleeps = !camera.device.recorder && camera.battery(0).await.is_ok();
+        Ok(Self { sleeps, relayed, ..camera })
     }
 
     /// The same, asking somebody else than the servers of its maker.
@@ -386,14 +396,20 @@ impl Camera {
             closed: AtomicBool::new(false),
             events: broadcast::channel(256).0,
             names: Mutex::default(),
+            vacant: watch::channel(None).0,
             gone: watch::channel(false).0,
             patient: AtomicBool::new(false),
             stops: Mutex::default(),
         });
         let tasks =
             vec![tokio::spawn(receive(read, buf, shared.clone())), tokio::spawn(keep_alive(Arc::downgrade(&shared)))];
-        let mut camera =
-            Self { shared, device: Arc::new(device_of(&entered)), sleeps: false, _tasks: Arc::new(Tasks(tasks)) };
+        let mut camera = Self {
+            shared,
+            device: Arc::new(device_of(&entered)),
+            sleeps: false,
+            relayed: false,
+            _tasks: Arc::new(Tasks(tasks)),
+        };
         if let Ok(v) = camera.ask(cmd::VERSION, None, "").await {
             let mut device = (*camera.device).clone();
             let get = |name: &str| v.get(name).unwrap_or("").to_owned();
@@ -411,6 +427,11 @@ impl Camera {
     /// Whether it has a battery, which lasts little if somebody is always connected.
     pub fn sleeps(&self) -> bool {
         self.sleeps
+    }
+
+    /// Whether it comes through the relay of its maker, where each connection only has room for a small video.
+    pub fn relayed(&self) -> bool {
+        self.relayed
     }
 
     /// Whether the connection is over. A new one is needed then.
@@ -479,6 +500,16 @@ impl Camera {
         });
         lock(&self.shared.names).insert(channel, name.clone());
         name
+    }
+
+    /// The channels of a recorder that have no camera. It says them by itself, a little after entering.
+    pub async fn vacant(&self) -> Vec<u8> {
+        if !self.device.recorder {
+            return Vec::new();
+        }
+        let mut told = self.shared.vacant.subscribe();
+        let told = timeout(VACANT, told.wait_for(Option::is_some)).await;
+        told.ok().and_then(|t| t.ok()?.clone()).unwrap_or_default()
     }
 
     /// A photo of now, as JPEG.
@@ -746,7 +777,8 @@ impl Shared {
 
     /// What the camera says without being asked.
     fn pushed(&self, m: &Message) {
-        if m.body.is_empty() && m.extension.is_empty() {
+        // The last of a video that is not wanted any more is not a notice.
+        if (m.body.is_empty() && m.extension.is_empty()) || m.header.cmd == cmd::LIVE_START {
             return;
         }
         let document = match self.document(m) {
@@ -768,6 +800,8 @@ impl Shared {
                         names.insert(channel, name.to_owned());
                     }
                 }
+                let none = document.all("ChannelInfo").into_iter().filter(|c| c.get("state") == Some("none"));
+                self.vacant.send_replace(Some(none.filter_map(|c| c.number("channelId")).collect()));
             }
             _ => {}
         }

@@ -54,6 +54,8 @@ struct About {
     patrols: Vec<Patrol>,
     /// Whether it has another lens, and whether it is the one seen.
     lenses: (bool, bool),
+    /// Whether the best quality is wanted, once somebody has said it.
+    best: Option<bool>,
     /// When it was told to record by itself.
     recording: Option<Instant>,
     extras: Extras,
@@ -785,7 +787,16 @@ impl App {
     }
 
     fn live(&mut self, ui: &mut Ui, id: &CameraId) {
-        let quality = if self.about.lenses.1 { Quality::Second } else { Quality::Main };
+        let device = self.info.devices.iter().find(|d| d.id == id.device);
+        // From afar the best one hardly ever arrives in time.
+        let mut best = self.about.best.unwrap_or_else(|| !device.is_some_and(|d| camgrove_core::is_uid(&d.host)));
+        let was = best;
+        let quality = match (self.about.lenses.1, best) {
+            (false, true) => Quality::Main,
+            (false, false) => Quality::Sub,
+            (true, true) => Quality::Second,
+            (true, false) => Quality::SecondSub,
+        };
         self.see(&[Source { camera: id.clone(), quality, when: None }]);
         let name = self.name(id);
         let Some(view) = self.views.first() else { return };
@@ -805,12 +816,14 @@ impl App {
             if switch(ui, &mut sound, t("sound")) {
                 view.set_sound(sound);
             }
+            switch(ui, &mut best, t("best"));
             let mut talking = self.voice.is_some();
             let text = t(if talking { "talking" } else { "talk" });
             talk = switch(ui, &mut talking, text);
             if ui.button(t("photo")).clicked() {
                 let to = file(&name, "jpg");
-                self.ask(Request::Photo(id.clone(), quality), move |app, r| {
+                let whole = if self.about.lenses.1 { Quality::Second } else { Quality::Main };
+                self.ask(Request::Photo(id.clone(), whole), move |app, r| {
                     app.heard(&r);
                     if let Response::Photo(p) = r {
                         let saved =
@@ -892,6 +905,9 @@ impl App {
             self.tell(s);
         }
         self.about.lenses.1 = lenses.1;
+        if best != was {
+            self.about.best = Some(best);
+        }
         if told {
             self.about.recording = record.then(Instant::now);
             let seconds = if record { RECORD.as_secs() as u32 } else { 0 };

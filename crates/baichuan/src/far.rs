@@ -2,6 +2,7 @@
 //! both ends call each other through their routers. If that cannot be, the maker's relay passes it on.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use tokio::io::DuplexStream;
@@ -89,6 +90,10 @@ async fn until<T>(
     timeout(STEP, talk).await.map_err(|_| Error::Timeout)?
 }
 
+fn not_taken() -> Error {
+    Error::Connection("the camera does not take the call".into())
+}
+
 async fn servers() -> Vec<SocketAddr> {
     let mut asked = JoinSet::new();
     for name in SERVERS {
@@ -108,8 +113,9 @@ fn own_address(to: SocketAddr, port: u16) -> Option<SocketAddr> {
 }
 
 /// An open conversation with the camera of a number: the bytes, and the nonce if it has already said it.
+/// The last thing says whether it is through the relay.
 /// `ask` is for the tests: who to ask, instead of the servers.
-pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(DuplexStream, Option<String>), Error> {
+pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(DuplexStream, Option<String>, bool), Error> {
     let servers = match ask {
         Some(one) => vec![one],
         None => servers().await,
@@ -166,22 +172,42 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
     let attempt = |kind: &str| {
         message("C2D_T", &format!("<sid>{sid}</sid>\n<conn>{kind}</conn>\n<cid>{cid}</cid>\n<mtu>{MTU}</mtu>\n"))
     };
-    let (did, kind, camera) = until(
+    // The relay of this conversation is often told a little later, and it is another port of the one said before.
+    let relay = std::sync::Mutex::new((relay, false));
+    let (did, kind, camera, taken) = until(
         &socket,
         |round| {
             let mut ways = vec![(near, "local"), (outside, "map")];
-            if round >= PATIENCE {
+            let (relay, sure) = *relay.lock().unwrap_or_else(PoisonError::into_inner);
+            let alone = near.is_none() && outside.is_none();
+            if round >= PATIENCE || (alone && (sure || round > 0)) {
                 ways.push((relay, "relay"));
             }
             ways.into_iter().filter_map(|(to, kind)| Some((attempt(kind), to?))).collect()
         },
         |said, from| {
-            let said = said.find("D2C_T")?;
+            if let Some(more) = said.find("R2C_C_R").filter(|_| from == register) {
+                if more.number::<u32>("sid") == Some(sid)
+                    && let Some(there) = address(more, "relay")
+                {
+                    *relay.lock().unwrap_or_else(PoisonError::into_inner) = (Some(there), true);
+                }
+                return None;
+            }
+            // Through the relay, some take the call without saying first that they hear it.
+            let (said, taken) = match said.find("D2C_T") {
+                Some(s) => (s, false),
+                None => (said.find("D2C_CFM")?, true),
+            };
             if said.number::<u32>("sid") != Some(sid) || said.number::<u32>("cid") != Some(cid) {
                 return None;
             }
+            if said.number::<i32>("rsp").is_some_and(|r| r < 0) {
+                return Some(Err(not_taken()));
+            }
             let kind = said.get("conn").filter(|k| matches!(*k, "local" | "map" | "relay")).unwrap_or("map");
-            Some(Ok((said.number::<u32>("did")?, kind.to_owned(), from)))
+            let nonce = taken.then(|| said.get("nc").map(str::to_owned));
+            Some(Ok((said.number::<u32>("did")?, kind.to_owned(), from, nonce)))
         },
     )
     .await?;
@@ -189,24 +215,34 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
 
     let ids = format!("<sid>{sid}</sid>\n<conn>{kind}</conn>\n<cid>{cid}</cid>\n<did>{did}</did>\n");
     let accept = message("C2D_A", &format!("{ids}<mtu>{MTU}</mtu>\n"));
-    let nonce = until(
-        &socket,
-        |_| vec![(accept.clone(), camera)],
-        |said, from| {
-            let said = said.find("D2C_CFM").filter(|_| from == camera)?;
-            if said.number::<u32>("cid") != Some(cid) || said.number::<u32>("did") != Some(did) {
-                return None;
-            }
-            match said.number::<i32>("rsp") {
-                Some(r) if r < 0 => Some(Err(Error::Connection("the camera does not take the call".into()))),
-                _ => Some(Ok(said.get("nc").map(str::to_owned))),
-            }
-        },
-    )
-    .await?;
+    let nonce = if let Some(nonce) = taken {
+        nonce
+    } else {
+        until(
+            &socket,
+            // Through the relay the camera confirms by itself. Accepting it makes some change to a direct way that
+            // the router here may not let in, so it is only for those that wait for it.
+            |round| {
+                let wait = kind == "relay" && round < PATIENCE;
+                vec![(if wait { attempt(&kind) } else { accept.clone() }, camera)]
+            },
+            |said, from| {
+                let said = said.find("D2C_CFM").filter(|_| from == camera)?;
+                if said.number::<u32>("cid") != Some(cid) || said.number::<u32>("did") != Some(did) {
+                    return None;
+                }
+                match said.number::<i32>("rsp") {
+                    Some(r) if r < 0 => Some(Err(not_taken())),
+                    _ => Some(Ok(said.get("nc").map(str::to_owned))),
+                }
+            },
+        )
+        .await?
+    };
     let done = message("C2R_CFM", &format!("{ids}<rsp>0</rsp>\n"));
     socket.send_to(&done, register).await?;
 
+    let relayed = kind == "relay";
     let (here, there) = tokio::io::duplex(udp::PIPE);
     tokio::spawn(async move {
         let mut link = Link::new(socket, camera, cid, did);
@@ -216,7 +252,7 @@ pub(crate) async fn connect(uid: &str, ask: Option<SocketAddr>) -> Result<(Duple
             tracing::debug!("the conversation from afar ended: {e}");
         }
     });
-    Ok((here, nonce))
+    Ok((here, nonce, relayed))
 }
 
 #[cfg(test)]
@@ -242,24 +278,28 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "it needs internet"]
-    async fn the_servers_of_the_maker_understand_the_question() {
-        let servers = servers().await;
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
-        // Of no camera.
-        let query = message("C2M_Q", "<uid>95270000ABCDEFGH</uid>\n<p>WIN</p>\n<r>4</r>\n");
-        for s in &servers {
-            socket.send_to(&query, s).await.unwrap();
+    #[ignore = "it needs a real camera, whose number is in CAMGROVE_UID"]
+    async fn a_real_one_answers_every_time() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let uid = std::env::var("CAMGROVE_UID").unwrap();
+        // What asks for the nonce: nobody enters.
+        let hello = [0xf0, 0xde, 0xbc, 0x0a, 1, 0, 0, 0, 0, 0, 0, 0, 250, 1, 0, 0, 0x12, 0xdc, 0x14, 0x65];
+        let mut good = 0;
+        for _ in 0..10 {
+            let from = Instant::now();
+            let answer = async {
+                let (mut stream, ..) = connect(&uid, None).await?;
+                let called = from.elapsed();
+                stream.write_all(&hello).await?;
+                let mut head = [0; 20];
+                timeout(Duration::from_secs(4), stream.read_exact(&mut head)).await.map_err(|_| Error::Timeout)??;
+                Ok::<_, Error>(called)
+            };
+            let answer = answer.await;
+            println!("{answer:?}, {:?}", from.elapsed());
+            good += usize::from(answer.is_ok());
         }
-        let (mut buf, mut answered) = ([0; 2048], 0);
-        while let Ok(got) = tokio::time::timeout(Duration::from_secs(3), socket.recv_from(&mut buf)).await {
-            let (len, from) = got.unwrap();
-            let said = read_hello(&buf[..len]);
-            println!("{from}: {said:?}");
-            answered += usize::from(said.is_some_and(|s| s.find("M2C_Q_R").is_some()));
-        }
-        println!("{answered} of {}", servers.len());
-        assert!(answered > 0);
+        assert_eq!(good, 10);
     }
 
     #[test]

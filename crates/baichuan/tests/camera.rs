@@ -285,7 +285,7 @@ const UID: &str = "95270000MOCKMOCK";
 async fn a_camera_from_afar_directly_and_through_the_relay() {
     let mock = Mock::start("127.0.0.1:0", Model::default()).await.unwrap();
     let who = Login { host: UID.into(), port: 9000, user: "admin".into(), password: "secret".into() };
-    for way in [Way::Direct, Way::Relay] {
+    for way in [Way::Direct, Way::Relay, Way::RelayApart] {
         let server = mock.from_afar(UID, way).await.unwrap();
         let camera = Camera::connect_by(&who, server).await.unwrap();
         assert!(!camera.sleeps(), "it has no battery");

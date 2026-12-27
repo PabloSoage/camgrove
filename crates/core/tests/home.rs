@@ -39,10 +39,11 @@ async fn info(home: &Home) -> HomeInfo {
     }
 }
 
-/// A recorder with three cameras and a camera alone.
+/// A recorder with three cameras and room for two more, and a camera alone.
 async fn cameras(home: &Home) -> (Mock, Mock) {
-    let yard =
-        Mock::start("127.0.0.1:0", Model { name: "Yard".into(), channels: 3, ..Model::default() }).await.unwrap();
+    let yard = Mock::start("127.0.0.1:0", Model { name: "Yard".into(), channels: 5, vacant: 2, ..Model::default() })
+        .await
+        .unwrap();
     let gate = Mock::start("127.0.0.1:0", Model { name: "Gate".into(), ..Model::default() }).await.unwrap();
     for mock in [&yard, &gate] {
         assert!(matches!(home.ask(Request::AddDevice(login(mock))).await, Response::Ok));
@@ -366,4 +367,35 @@ async fn an_email_of_a_camera_is_an_alert() {
     assert_eq!((alert.camera, alert.name.as_str(), &alert.seen[..]), (id, "Car park", &["people".to_owned()][..]));
     let News::Photo(number, photo) = news.recv().await.unwrap() else { panic!() };
     assert_eq!((number, &photo[..]), (alert.id, &[0xff, 0xd8, 0xff, 0xe0, 0, 0x10][..]));
+}
+
+#[tokio::test]
+#[ignore = "it needs real cameras, those of the settings at CAMGROVE_CONFIG"]
+async fn all_the_real_ones_at_once() {
+    let fleet = Fleet::start(Store::new(std::env::var("CAMGROVE_CONFIG").unwrap(), None)).unwrap();
+    let home = Home::Here(fleet);
+    let mut cameras = Vec::new();
+    while cameras.is_empty() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cameras = info(&home).await.cameras.into_iter().filter(|c| c.online).map(|c| c.id).collect();
+    }
+    let mut all = tokio::task::JoinSet::new();
+    for id in cameras {
+        let home = home.clone();
+        all.spawn(async move {
+            let start = std::time::Instant::now();
+            let mut live = home.live(&id, Quality::Sub).await.unwrap();
+            let (mut first, mut pictures) = (None, 0);
+            let end = tokio::time::Instant::now() + Duration::from_secs(12);
+            while let Ok(Some(piece)) = tokio::time::timeout_at(end, live.recv()).await {
+                if matches!(piece, Media::Video { .. }) {
+                    first.get_or_insert(start.elapsed());
+                    pictures += 1;
+                }
+            }
+            println!("{id}: {pictures} pictures, the first after {first:?}");
+            pictures
+        });
+    }
+    assert!(all.join_all().await.iter().all(|&p| p > 60));
 }
