@@ -48,6 +48,8 @@ final class Home: ObservableObject {
     @Published var modes: [String] = []
     @Published var mail = false
     @Published var switches: [String: [String: Bool]] = [:]
+    /// What each recorder lets its cameras do, whatever each of them says.
+    @Published var general: [String: [String: Bool]] = [:]
     @Published var alerts: [Alert] = []
     @Published var photos: [UInt64: UIImage] = [:]
     @Published var hub: String?
@@ -122,6 +124,9 @@ final class Home: ObservableObject {
         if case let on = await Core.ask("switches", "all"), on.kind == "switches" {
             switches = on.value as? [String: [String: Bool]] ?? [:]
         }
+        if case let all = await Core.ask("general"), all.kind == "general" {
+            general = all.value as? [String: [String: Bool]] ?? [:]
+        }
         if case let last = await Core.ask("alerts"), last.kind == "alerts" {
             alerts = (last.value as? [Json] ?? []).compactMap(Alert.parse)
         }
@@ -153,6 +158,14 @@ final class Home: ObservableObject {
         if Self.bulk.contains(action) || action == "privacy" { await refresh() }
     }
 
+    func lets(_ camera: Camera, _ action: String) -> Bool { general[camera.device]?[action] ?? true }
+
+    /// Leaves something working in what is seen, or not, whatever it takes.
+    func whole(_ action: String, _ on: Bool) async {
+        await order("whole", ["action": action, "on": on, "to": target] as Json)
+        await refresh()
+    }
+
     /// All, or those of the group that is seen.
     var target: Any { group.map { ["group": $0] as Any } ?? "all" }
 
@@ -177,7 +190,7 @@ final class Home: ObservableObject {
             return
         }
         hub = await Core.run { Core.taken(camgrove_hub()) }
-        (cameras, photos, group) = ([], [:], nil)
+        (cameras, photos, group, general) = ([], [:], nil, [:])
         await refresh()
     }
 }

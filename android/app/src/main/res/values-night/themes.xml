@@ -1,7 +1,7 @@
 <resources>
-    <color name="background">#0F1719</color>
+    <color name="background">#101413</color>
     <style name="Theme.Camgrove" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
-        <item name="android:colorAccent">#FFB545</item>
+        <item name="android:colorAccent">#56B98F</item>
     </style>
 </resources>

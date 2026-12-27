@@ -25,7 +25,7 @@ struct CamgroveApp: App {
                 }
             }
             .environmentObject(home)
-            .tint(Color(red: 0.08, green: 0.5, blue: 0.53))
+            .tint(.leaf)
             .overlay(alignment: .bottom) { message }
             .onAppear {
                 UNUserNotificationCenter.current().delegate = notes
@@ -77,6 +77,7 @@ final class Notes: NSObject, UNUserNotificationCenterDelegate {
 struct CamerasTab: View {
     @EnvironmentObject private var home: Home
     @State private var choosing = false
+    @State private var looking: Bulk?
 
     var body: some View {
         ScrollView {
@@ -86,7 +87,8 @@ struct CamerasTab: View {
                 } else {
                     siren
                     if !home.modes.isEmpty || !home.groups.isEmpty { modes }
-                    VStack(spacing: 12) { ForEach(Home.bulk, id: \.self, content: bulk) }
+                    VStack(spacing: 0) { ForEach(Home.bulk, id: \.self, content: bulk) }
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
                         ForEach(home.shown) { c in
                             NavigationLink(value: c) { Card(camera: c) }.buttonStyle(.plain).accessibilityIdentifier(c.id)
@@ -96,10 +98,12 @@ struct CamerasTab: View {
             }
             .padding()
         }
+        .background(Color(.systemGroupedBackground))
         .navigationTitle(t("cameras"))
         .navigationDestination(for: Camera.self) { LiveView(camera: $0) }
         .refreshable { await home.refresh() }
         .sheet(isPresented: $choosing) { SirenSheet() }
+        .sheet(item: $looking) { BulkSheet(action: $0.id) }
     }
 
     private var welcome: some View {
@@ -119,9 +123,11 @@ struct CamerasTab: View {
             } label: {
                 let text = home.group.map { t("siren_of", $0) } ?? t("siren_all")
                 Label(sounding ? t("stop_sirens") : text, systemImage: "light.beacon.max.fill")
-                    .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 48)
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(sounding ? .white : Color.alarm)
+                    .background(sounding ? Color.alarm : Color.alarm.opacity(0.14), in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.borderedProminent).tint(Color(red: 0.7, green: 0.15, blue: 0.12))
+            .buttonStyle(.plain)
         }
     }
 
@@ -144,18 +150,83 @@ struct CamerasTab: View {
 
     @ViewBuilder private func bulk(_ action: String) -> some View {
         let out = home.leftOut[action] ?? []
-        let all = home.shown.filter { !out.contains($0.id) }.compactMap { home.switches[$0.id]?[action] }
-        let on = all.filter { $0 }.count
-        if !all.isEmpty {
-            Toggle(isOn: .init(get: { on == all.count }, set: { v in Task { await home.act(action, v, to: home.target) } })) {
-                VStack(alignment: .leading) {
-                    Text(t("action_\(action)"))
-                    if on > 0, on < all.count {
-                        Text(t("on_in_some", "\(on)", "\(all.count)")).font(.caption).foregroundStyle(.secondary)
+        let able = home.shown.filter { !out.contains($0.id) && home.switches[$0.id]?[action] != nil }
+        let on = able.filter { home.switches[$0.id]?[action] == true }
+        // A recorder may not let its cameras, whatever they say.
+        let works = on.contains { home.lets($0, action) }
+        let stopped = !works && able.contains { !home.lets($0, action) }
+        if !able.isEmpty {
+            HStack(spacing: 14) {
+                Button { looking = Bulk(id: action) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: Self.drawings[action] ?? "circle").frame(width: 26).foregroundStyle(works ? Color.leaf : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("action_\(action)"))
+                            Text(state(on.count, able.count, stopped)).font(.caption)
+                                .foregroundStyle(stopped && !on.isEmpty ? Color.alarm : .secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Toggle(t("action_\(action)"), isOn: .init(get: { works }, set: { v in Task { await home.whole(action, v) } }))
+                    .labelsHidden()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+        }
+    }
+
+    private static let drawings = ["email": "envelope", "siren_on_alarm": "light.beacon.max", "recording": "record.circle"]
+
+    private func state(_ on: Int, _ all: Int, _ stopped: Bool) -> String {
+        if stopped { return t("general_off") }
+        if on == 0 { return t("off_in_all") }
+        return on == all ? t("on_in_all") : t("on_in_some", "\(on)", "\(all)")
+    }
+}
+
+/// Something that is turned on and off in many cameras.
+struct Bulk: Identifiable { let id: String }
+
+extension Color {
+    /// The green of the icon, for what is on or can be touched.
+    static let leaf = Color(UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(red: 0.34, green: 0.73, blue: 0.56, alpha: 1) : UIColor(red: 0.12, green: 0.48, blue: 0.35, alpha: 1) })
+    static let alarm = Color(red: 0.75, green: 0.22, blue: 0.17)
+}
+
+/// The switch of each recorder, and then camera by camera.
+struct BulkSheet: View {
+    let action: String
+    @EnvironmentObject private var home: Home
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(home.devices.filter { home.general[$0.id]?[action] != nil }) { d in
+                    let on = home.general[d.id]?[action] == true
+                    Section {
+                        Toggle(t("general_of", d.name), isOn: .init(get: { on }, set: { v in
+                            Task { await home.order("set_general", d.id, action, v); await home.refresh() }
+                        }))
+                    } footer: {
+                        Text(t(on ? "general_detail" : "general_off_detail")).foregroundStyle(on ? Color.secondary : .alarm)
+                    }
+                }
+                Section {
+                    ForEach(home.shown.filter { home.switches[$0.id]?[action] != nil }) { c in
+                        Toggle(c.name, isOn: .init(get: { home.switches[c.id]?[action] == true }, set: { v in
+                            Task { await home.act(action, v, to: ["these": [c.id]]) }
+                        }))
                     }
                 }
             }
+            .navigationTitle(t("action_\(action)")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("done")) { dismiss() } } }
         }
+        .tint(.leaf)
     }
 }
 
@@ -182,7 +253,7 @@ struct SirenSheet: View {
                     Task { await home.act("siren", true, to: ["these": these]) }
                     dismiss()
                 } label: { Text(t("sound_siren")).font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.borderedProminent).tint(.red).disabled(chosen.isEmpty).padding()
+                    .buttonStyle(.borderedProminent).tint(.alarm).disabled(chosen.isEmpty).padding()
             }
         }
         .onAppear { chosen = Set(home.shown.map(\.id)).subtracting(home.leftOut["siren"] ?? []) }
@@ -200,9 +271,10 @@ struct Card: View {
                 .overlay { if let photo { Image(uiImage: photo).resizable().scaledToFill() } }
                 .clipped()
             Text(camera.online ? camera.name : "\(camera.name) · \(t("offline"))")
-                .padding(6).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6)).foregroundStyle(.white).padding(8)
+                .font(.subheadline.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8)).foregroundStyle(.white).padding(10)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         .task(id: camera.online) {
             while camera.online, !Task.isCancelled {
                 if let new = Home.image(await Core.ask("photo", camera.id, "sub").value) { photo = new }

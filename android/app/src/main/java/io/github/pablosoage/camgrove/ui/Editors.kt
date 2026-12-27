@@ -199,7 +199,8 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     Section {
         Actions.SWITCHES.forEach { a ->
             val on = Home.switches[camera]?.get(a) ?: return@forEach
-            SwitchLine(stringResource(Names.action(a)), on) {
+            val detail = if (Home.lets(here.device, a)) null else stringResource(R.string.general_off)
+            SwitchLine(stringResource(Names.action(a)), on, detail) {
                 Home.scope.launch { context.sayProblems(Home.act(a, it, Target.These(listOf(camera)))) }
             }
         }

@@ -1,7 +1,7 @@
 //! Looks after the cameras: keeps a connection with each device, does things to many at once, and turns
 //! what they see into alerts with a photo.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -250,6 +250,9 @@ impl Fleet {
                 let steps = self.config().modes.remove(&name).ok_or(Problem::Unknown)?;
                 let mut done = BTreeMap::new();
                 for step in steps {
+                    if step.on {
+                        self.let_them(step.action, &step.to).await;
+                    }
                     for (id, problem) in self.act(step.action, step.on, &step.to).await? {
                         // What failed once stays said.
                         let all = done.entry(id).or_insert(problem);
@@ -365,7 +368,12 @@ impl Fleet {
                 self.mail_here(&id).await?;
                 Response::Ok
             }
-            Request::General => Response::General(self.general().await),
+            Request::General => {
+                let devices = self.home().devices.into_iter().filter(|d| d.problem.is_none()).map(|d| d.id).collect();
+                let all = vec![Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording];
+                Response::General(self.general_of(devices, all).await)
+            }
+            Request::Whole { action, on, to } => Response::Done(self.whole(action, on, &to).await?),
             Request::SetGeneral(device, action, on) => {
                 let switch = action.switch().ok_or(Problem::Unsupported)?;
                 self.camera(&CameraId { device, channel: 0 }).await?.turn_in_general(switch, on).await?;
@@ -584,24 +592,81 @@ impl Fleet {
         results
     }
 
-    async fn general(&self) -> BTreeMap<String, BTreeMap<Action, bool>> {
-        let devices = self.home().devices.into_iter().filter(|d| d.problem.is_none());
-        let devices = devices.map(|d| CameraId { device: d.id, channel: 0 }).collect();
-        let read = |camera: Camera, _| async move {
-            let mut on = BTreeMap::new();
-            if camera.device().recorder {
-                for action in [Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording] {
+    /// What the recorders of these devices let their cameras do. Those that are only a camera are not there.
+    async fn general_of(&self, devices: Vec<String>, actions: Vec<Action>) -> BTreeMap<String, BTreeMap<Action, bool>> {
+        let devices = devices.into_iter().map(|device| CameraId { device, channel: 0 }).collect();
+        let read = |camera: Camera, _| {
+            let actions = if camera.device().recorder { actions.clone() } else { Vec::new() };
+            async move {
+                let mut on = BTreeMap::new();
+                for action in actions {
                     if let Some(switch) = action.switch()
                         && let Ok(is) = camera.is_on_in_general(switch).await
                     {
                         on.insert(action, is);
                     }
                 }
+                Ok(on)
             }
-            Ok(on)
         };
         let all = self.each(devices, read).await;
         all.into_iter().filter_map(|(id, on)| Some((id.device, on.ok().filter(|o| !o.is_empty())?))).collect()
+    }
+
+    /// Has the recorders of these cameras let them do it.
+    async fn let_them(&self, action: Action, to: &Target) {
+        let (Some(switch), Ok(cameras)) = (action.switch(), self.cameras(to, Some(action))) else { return };
+        let devices: BTreeSet<_> = cameras.into_iter().map(|c| c.device).collect();
+        for (device, is) in self.general_of(devices.into_iter().collect(), vec![action]).await {
+            if is.get(&action) == Some(&false)
+                && let Ok(camera) = self.camera(&CameraId { device, channel: 0 }).await
+                && let Err(e) = camera.turn_in_general(switch, true).await
+            {
+                tracing::warn!("a recorder does not let its cameras: {e}");
+            }
+        }
+    }
+
+    async fn whole(
+        &self,
+        action: Action,
+        on: bool,
+        to: &Target,
+    ) -> Result<BTreeMap<CameraId, Option<Problem>>, Problem> {
+        let Some(switch) = action.switch() else { return self.act(action, on, to).await };
+        let own = self.each(self.cameras(to, Some(action))?, move |camera, channel| async move {
+            Ok(camera.is_on(channel, switch).await?)
+        });
+        let own = own.await;
+        let devices: BTreeSet<_> = own.keys().map(|id| id.device.clone()).collect();
+        let general = self.general_of(devices.into_iter().collect(), vec![action]).await;
+        let mut done = BTreeMap::new();
+        for (device, is) in &general {
+            // The recorder is not only of a group.
+            if is.get(&action) == Some(&on) || !(on || matches!(to, Target::All)) {
+                continue;
+            }
+            let camera = self.camera(&CameraId { device: device.clone(), channel: 0 }).await?;
+            let problem = camera.turn_in_general(switch, on).await.err().map(Problem::from);
+            let theirs = own.iter().filter(|(id, _)| id.device == *device);
+            done.extend(theirs.map(|(id, _)| (id.clone(), problem)));
+        }
+        let mut these = Vec::new();
+        for (id, is) in &own {
+            let general = general.contains_key(&id.device);
+            let some = own.iter().any(|(c, is)| c.device == id.device && matches!(is, Ok(true)));
+            match is {
+                Err(Problem::Unsupported) => drop(done.remove(id)),
+                Err(p) => drop(done.insert(id.clone(), Some(*p))),
+                // What each camera of a recorder had is kept, unless nobody would do it.
+                Ok(_) if !general || if on { !some } else { !matches!(to, Target::All) } => these.push(id.clone()),
+                Ok(_) => {}
+            }
+        }
+        if !these.is_empty() {
+            done.append(&mut self.act(action, on, &Target::These(these)).await?);
+        }
+        Ok(done)
     }
 
     async fn switches(&self, to: &Target) -> Result<BTreeMap<CameraId, BTreeMap<Action, bool>>, Problem> {

@@ -42,6 +42,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -188,6 +189,10 @@ private fun SirenButton(target: Target, ask: () -> Unit) {
         }
     }
     val stopped = stringResource(R.string.sirens_stopped)
+    val colors = with(MaterialTheme.colorScheme) {
+        // It is only loud while they sound.
+        if (sounding) ButtonDefaults.buttonColors(Alarm, Color.White) else ButtonDefaults.buttonColors(errorContainer, onErrorContainer)
+    }
     Button(
         onClick = {
             if (sounding) {
@@ -196,11 +201,11 @@ private fun SirenButton(target: Target, ask: () -> Unit) {
                 ask()
             }
         },
-        colors = ButtonDefaults.buttonColors(Color(0xffb3261e), Color.White),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+        colors = colors,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
     ) {
-        Icon(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, null, Modifier.size(32.dp))
+        Icon(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, null, Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
         val of = (target as? Target.Group)?.name
         Text(
@@ -209,7 +214,7 @@ private fun SirenButton(target: Target, ask: () -> Unit) {
                 of != null -> stringResource(R.string.siren_of, of)
                 else -> stringResource(R.string.siren_all)
             },
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
         )
     }
 }
@@ -248,31 +253,58 @@ private fun Switches(target: Target, cameras: List<Camera>, open: (String) -> Un
         val states = cameras.mapNotNull { c -> Home.switches[c.id]?.get(action)?.let { c.id to it } }
         if (Home.switches.isNotEmpty() && states.isEmpty()) return@forEach
         val on = states.count { it.second }
-        val counted = states.filter { it.first !in left }
-        var wanted by remember(states) { mutableStateOf<Boolean?>(null) }
+        // A recorder may not let its cameras, whatever they say.
+        val lets = { id: String -> Home.lets(id.substringBeforeLast('/'), action) }
+        val works = states.any { it.first !in left && it.second && lets(it.first) }
+        val stopped = !works && states.any { !lets(it.first) }
+        var wanted by remember(states, works) { mutableStateOf<Boolean?>(null) }
         Line(
             stringResource(Names.action(action)),
             detail = when {
                 states.isEmpty() -> "…"
+                stopped -> stringResource(R.string.general_off)
                 on == states.size -> stringResource(R.string.on_in_all)
                 on == 0 -> stringResource(R.string.off_in_all)
                 else -> stringResource(R.string.on_in_some, on, states.size)
             },
             icon = ICONS[action],
+            warn = stopped && on > 0,
             onClick = { open(action) },
         ) {
             Switch(
-                checked = wanted ?: (counted.isNotEmpty() && counted.all { it.second }),
+                checked = wanted ?: works,
                 enabled = states.isNotEmpty() && wanted == null,
                 onCheckedChange = {
                     wanted = it
                     Home.scope.launch {
-                        context.sayProblems(Home.act(action, it, target))
+                        context.sayProblems(Home.whole(action, it, target))
                         wanted = null
                     }
                 },
             )
         }
+    }
+}
+
+/** The switch that a recorder has over those of its cameras. */
+@Composable
+private fun General(action: String, devices: Set<String>) {
+    val context = LocalContext.current
+    devices.forEach { device ->
+        val on = Home.general[device]?.get(action) ?: return@forEach
+        val name = Home.info.devices.firstOrNull { it.id == device }?.name.orEmpty()
+        val detail = stringResource(if (on) R.string.general_detail else R.string.general_off_detail)
+        val change = { wanted: Boolean ->
+            Home.scope.launch {
+                Home.ask(request("set_general", device, action, wanted)).problem?.let { context.say(Names.problem(it)) }
+                Home.refresh()
+            }
+            Unit
+        }
+        Line(stringResource(R.string.general_of, name), detail = detail, warn = !on, onClick = { change(!on) }) {
+            Switch(on, change)
+        }
+        HorizontalDivider()
     }
 }
 
@@ -293,6 +325,7 @@ private fun ActionDialog(action: String, cameras: List<Camera>, close: () -> Uni
         title = { Text(stringResource(if (siren) R.string.siren_which else Names.action(action))) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (!siren) General(action, able.map { it.device }.toSet())
                 able.forEach { c ->
                     val toggle = { chosen = if (c.id in chosen) chosen - c.id else chosen + c.id }
                     Line(c.name, onClick = toggle) { Checkbox(c.id in chosen, { toggle() }) }
@@ -307,7 +340,7 @@ private fun ActionDialog(action: String, cameras: List<Camera>, close: () -> Uni
         confirmButton = {
             Button(
                 enabled = !siren || chosen.isNotEmpty(),
-                colors = if (siren) ButtonDefaults.buttonColors(Color(0xffb3261e), Color.White) else ButtonDefaults.buttonColors(),
+                colors = if (siren) ButtonDefaults.buttonColors(Alarm, Color.White) else ButtonDefaults.buttonColors(),
                 onClick = {
                     close()
                     val not = able.map { it.id } - chosen
@@ -331,7 +364,7 @@ private fun ActionDialog(action: String, cameras: List<Camera>, close: () -> Uni
 
 @Composable
 private fun CameraCard(camera: Camera) = Surface(
-    shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
     modifier = Modifier.fillMaxWidth(),
 ) {
     Box(Modifier.clickable { Navigation.go(Place.Live(camera.id)) }) {

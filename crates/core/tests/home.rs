@@ -103,6 +103,24 @@ async fn everything(home: &Home) {
     assert!(yard.asked().iter().any(|(c, b)| *c == 311 && b.contains("<enable>31</enable>")));
     let Response::Switches(on) = home.ask(Request::Switches(Target::All)).await else { panic!() };
     assert!(on[&ids[0]][&Action::Email]);
+    // On again for all: the recorder lets them, those that had it have it, and the camera alone too.
+    let whole = async |on, to| match home.ask(Request::Whole { action: Action::Email, on, to }).await {
+        Response::Done(d) => assert!(!d.is_empty() && d.values().all(Option::is_none), "{d:?}"),
+        other => panic!("{other:?}"),
+    };
+    let own = async || {
+        let Response::Switches(on) = home.ask(Request::Switches(Target::All)).await else { panic!() };
+        ids.iter().map(|id| on[id][&Action::Email]).collect::<Vec<_>>()
+    };
+    whole(true, Target::All).await;
+    assert_eq!((general().await[&device][&Action::Email], own().await), (true, vec![true, false, false, true]));
+    whole(false, Target::All).await;
+    assert_eq!((general().await[&device][&Action::Email], own().await), (false, vec![true, false, false, false]));
+    // For some, the recorder goes on letting the others.
+    whole(true, Target::These(vec![ids[1].clone()])).await;
+    assert_eq!((general().await[&device][&Action::Email], own().await), (true, vec![true, true, false, false]));
+    whole(false, Target::These(vec![ids[1].clone()])).await;
+    assert_eq!((general().await[&device][&Action::Email], own().await), (true, vec![true, false, false, false]));
 
     // An alert, its photo, and only one if it repeats.
     let mut news = home.news();
@@ -178,6 +196,10 @@ async fn everything(home: &Home) {
         panic!()
     };
     assert_eq!((on[&ids[0]][&Action::Email], on[&ids[0]][&Action::SirenOnAlarm]), (false, true));
+    // With a mode it works, although the recorder did not let them.
+    assert!(matches!(home.ask(Request::SetGeneral(device.clone(), Action::SirenOnAlarm, false)).await, Response::Ok));
+    assert!(matches!(home.ask(Request::Mode("Night".into())).await, Response::Done(_)));
+    assert!(general().await[&device][&Action::SirenOnAlarm]);
 
     // A guard: a car at the gate sounds the siren of the yard.
     let guard = Guard {

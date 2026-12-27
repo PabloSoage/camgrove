@@ -95,6 +95,8 @@ pub struct App {
     switches: BTreeMap<CameraId, BTreeMap<Action, bool>>,
     /// What the recorders let their cameras do.
     general: BTreeMap<String, BTreeMap<Action, bool>>,
+    /// What was asked for and is not done yet.
+    wanted: BTreeMap<Action, bool>,
     /// How many orders were given, and how many have no answer yet: what was asked before them is old.
     orders: Cell<(u64, u32)>,
     logo: Option<egui::TextureHandle>,
@@ -223,6 +225,7 @@ impl App {
             known: false,
             switches: BTreeMap::new(),
             general: BTreeMap::new(),
+            wanted: BTreeMap::new(),
             orders: Cell::new((0, 0)),
             logo: None,
             alerts: Vec::new(),
@@ -349,10 +352,11 @@ impl App {
             }
         });
         self.ask(Request::General, move |app, r| {
-            if let Response::General(g) = r
-                && fresh(app)
-            {
-                app.general = g;
+            if fresh(app) {
+                app.wanted.clear();
+                if let Response::General(g) = r {
+                    app.general = g;
+                }
             }
         });
         self.ask(Request::Alerts, |app, r| {
@@ -425,6 +429,10 @@ impl App {
 
     fn name(&self, id: &CameraId) -> String {
         self.info.cameras.iter().find(|c| c.id == *id).map_or_else(|| id.to_string(), |c| c.name.clone())
+    }
+
+    fn target(&self) -> Target {
+        self.group.clone().filter(|g| self.info.groups.contains_key(g)).map_or(Target::All, Target::Group)
     }
 
     fn shown(&self) -> Vec<CameraId> {

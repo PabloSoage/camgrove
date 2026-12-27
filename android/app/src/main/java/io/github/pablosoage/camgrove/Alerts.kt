@@ -116,7 +116,7 @@ object Alerts {
         val text = context.getString(Names.seen(alert.what))
         val builder = Notification.Builder(context, mode)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(0xff155e63.toInt())
+            .setColor(0xff1f7a58.toInt())
             .setContentTitle(title)
             .setContentText(text)
             .setWhen(alert.at)

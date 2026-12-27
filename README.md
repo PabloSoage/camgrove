@@ -12,7 +12,8 @@ that are no longer new, and for people who want the siren, the e-mail alerts and
 ## What it does
 
 **Everything at once.** Siren, spotlight, e-mail alerts, siren on alarm, recording and privacy are turned on or off in all
-the cameras with one tap, or in a group of them. A camera can be left out of any of these. A *mode* does several of them
+the cameras with one tap, or in a group of them. Where a recorder has its own switch above those of its cameras, as for
+the e-mail, that one is moved too, and the app says when it is what keeps the e-mails from being sent. A camera can be left out of any of these. A *mode* does several of them
 together ("Night"), and a *guard* does them by itself: when somebody is seen at the gate at night, light up the yard.
 
 **Live.** H.264 and H.265 decoded by the phone, with sound, without recording anything, and saying what the video

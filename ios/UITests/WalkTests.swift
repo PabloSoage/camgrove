@@ -77,6 +77,13 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.buttons["Stop the sirens"].waitForExistence(timeout: 10))
         app.buttons["Stop the sirens"].tap()
 
+        let email = app.switches["E-mail alerts"].firstMatch
+        XCTAssert(email.waitForExistence(timeout: 10))
+        email.tap()
+        let on = expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: email)
+        wait(for: [on], timeout: 20)
+        shot("6b-email")
+
         app.tabBars.buttons["Alerts"].tap()
         XCTAssert(app.cells.firstMatch.waitForExistence(timeout: 40), "no alert came")
         sleep(2)

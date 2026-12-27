@@ -3,6 +3,7 @@ package io.github.pablosoage.camgrove.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -40,30 +42,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.pablosoage.camgrove.Home
 import io.github.pablosoage.camgrove.Names
 import io.github.pablosoage.camgrove.R
 
+/** The same colours as in the other programs: grey, and the green of the icon only for what is on or can be touched. */
 private val Light = lightColorScheme(
-    primary = Color(0xff155e63), onPrimary = Color.White, primaryContainer = Color(0xffcfe9ea),
-    onPrimaryContainer = Color(0xff06282b), secondary = Color(0xff8a5a00), onSecondary = Color.White,
-    secondaryContainer = Color(0xffffe2b0), onSecondaryContainer = Color(0xff2c1c00),
-    background = Color(0xfffffbf5), onBackground = Color(0xff1b1c1a), surface = Color(0xfffffbf5),
-    onSurface = Color(0xff1b1c1a), surfaceContainerLow = Color(0xfff7f1e6), surfaceContainer = Color(0xfff3ecdf),
-    surfaceContainerHigh = Color(0xffede6d8), surfaceContainerHighest = Color(0xffe7dfd0),
-    surfaceVariant = Color(0xffe7dfd0), onSurfaceVariant = Color(0xff4b473d), error = Color(0xffb3261e),
+    primary = Color(0xff1f7a58), onPrimary = Color.White, primaryContainer = Color(0xffdcefe6),
+    onPrimaryContainer = Color(0xff0f4632), secondary = Color(0xff1f7a58), onSecondary = Color.White,
+    secondaryContainer = Color(0xffdcefe6), onSecondaryContainer = Color(0xff0f4632),
+    background = Color(0xfff5f7f6), onBackground = Color(0xff14201b), surface = Color(0xfff5f7f6),
+    onSurface = Color(0xff14201b), surfaceContainerLow = Color.White, surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xffe8edea),
+    surfaceVariant = Color(0xffe8edea), onSurfaceVariant = Color(0xff5f6e68), outline = Color(0xff93a09b),
+    outlineVariant = Color(0xffe1e7e4), error = Color(0xffc0372c), errorContainer = Color(0xfffbe6e4),
+    onErrorContainer = Color(0xffa52a20),
 )
 private val Dark = darkColorScheme(
-    primary = Color(0xff8fd3d6), onPrimary = Color(0xff00363a), primaryContainer = Color(0xff124b50),
-    onPrimaryContainer = Color(0xffcfe9ea), secondary = Color(0xffffb545), onSecondary = Color(0xff432c00),
-    secondaryContainer = Color(0xff5c3f00), onSecondaryContainer = Color(0xffffdeaa),
-    background = Color(0xff0f1719), onBackground = Color(0xffe2e3e0), surface = Color(0xff0f1719),
-    onSurface = Color(0xffe2e3e0), surfaceContainerLow = Color(0xff162123), surfaceContainer = Color(0xff1a2628),
-    surfaceContainerHigh = Color(0xff243133), surfaceContainerHighest = Color(0xff2f3c3e),
-    surfaceVariant = Color(0xff2f3c3e), onSurfaceVariant = Color(0xffc0c8c8), error = Color(0xffffb4ab),
+    primary = Color(0xff56b98f), onPrimary = Color(0xff07130e), primaryContainer = Color(0xff1b3a2f),
+    onPrimaryContainer = Color(0xffbfe8d6), secondary = Color(0xff56b98f), onSecondary = Color(0xff07130e),
+    secondaryContainer = Color(0xff1b3a2f), onSecondaryContainer = Color(0xffbfe8d6),
+    background = Color(0xff101413), onBackground = Color(0xffe9eeec), surface = Color(0xff101413),
+    onSurface = Color(0xffe9eeec), surfaceContainerLow = Color(0xff181d1b), surfaceContainer = Color(0xff181d1b),
+    surfaceContainerHigh = Color(0xff1c2220), surfaceContainerHighest = Color(0xff262d2a),
+    surfaceVariant = Color(0xff262d2a), onSurfaceVariant = Color(0xff93a09b), outline = Color(0xff5f6e68),
+    outlineVariant = Color(0xff272e2b), error = Color(0xffef7a6f), errorContainer = Color(0xff3a1c1a),
+    onErrorContainer = Color(0xffef7a6f),
 )
+
+/** What makes noise, once it does. */
+val Alarm = Color(0xffc0372c)
 
 @Composable
 fun Theme(content: @Composable () -> Unit) =
@@ -146,6 +157,8 @@ fun Page(title: String, scroll: Boolean = true, content: @Composable ColumnScope
 
 @Composable
 fun Section(title: String? = null, content: @Composable ColumnScope.() -> Unit) = Card(
+    shape = RoundedCornerShape(16.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
     modifier = Modifier.fillMaxWidth(),
 ) {
@@ -153,7 +166,7 @@ fun Section(title: String? = null, content: @Composable ColumnScope.() -> Unit) 
         if (title != null) {
             Text(
                 title, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
             )
         }
         content()
@@ -167,6 +180,7 @@ fun Line(
     modifier: Modifier = Modifier,
     detail: String? = null,
     icon: ImageVector? = null,
+    warn: Boolean = false,
     onClick: (() -> Unit)? = null,
     end: @Composable () -> Unit = {},
 ) = Row(
@@ -175,11 +189,12 @@ fun Line(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {
-    if (icon != null) Icon(icon, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+    if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         if (detail != null) {
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val color = with(MaterialTheme.colorScheme) { if (warn) error else onSurfaceVariant }
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = color)
         }
     }
     end()

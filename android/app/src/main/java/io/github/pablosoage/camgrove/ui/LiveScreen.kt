@@ -376,7 +376,7 @@ fun LiveScreen(camera: String) {
                         context.say(problem?.let { Names.problem(it) } ?: if (on) R.string.record_there_detail else R.string.done)
                     }
                 }
-                BigButton(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, R.string.siren, on = sounding, color = Color(0xffb3261e)) {
+                BigButton(if (sounding) Icons.Rounded.StopCircle else Icons.Rounded.Campaign, R.string.siren, on = sounding, color = Alarm) {
                     Home.scope.launch {
                         context.sayProblems(Home.act(Actions.SIREN, !sounding, Target.These(listOf(camera))))
                     }
@@ -422,13 +422,20 @@ private fun BigButton(
     onClick: (() -> Unit)?,
 ) = Column(Modifier.widthIn(min = 76.dp, max = 92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     val back = if (on) color else MaterialTheme.colorScheme.surfaceContainerHighest
-    val front = if (!on) color else if (color == MaterialTheme.colorScheme.primary) MaterialTheme.colorScheme.onPrimary else Color.White
-    val content = @Composable {
-        Box(Modifier.size(62.dp), Alignment.Center) { Icon(icon, stringResource(text), Modifier.size(30.dp), tint = front) }
+    val front = when {
+        !on -> MaterialTheme.colorScheme.onSurface
+        color == MaterialTheme.colorScheme.primary -> MaterialTheme.colorScheme.onPrimary
+        else -> Color.White
     }
-    if (onClick != null) Surface(onClick, modifier, shape = CircleShape, color = back, content = content)
-    else Surface(modifier, shape = CircleShape, color = back, content = content)
-    Text(stringResource(text), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+    val content = @Composable {
+        Box(Modifier.size(56.dp), Alignment.Center) { Icon(icon, stringResource(text), Modifier.size(24.dp), tint = front) }
+    }
+    if (onClick != null) Surface(onClick, modifier, shape = RoundedCornerShape(18.dp), color = back, content = content)
+    else Surface(modifier, shape = RoundedCornerShape(18.dp), color = back, content = content)
+    Text(
+        stringResource(text), Modifier.padding(top = 6.dp), textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @SuppressLint("MissingPermission")

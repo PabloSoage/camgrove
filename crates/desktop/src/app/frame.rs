@@ -37,28 +37,10 @@ impl App {
         Everyday { cameras, general }
     }
 
-    /// Turns something on or off for all that is seen. It leaves it working, or not, whatever it takes.
+    /// Leaves it working, or not, in all that is seen.
     fn turn(&mut self, action: Action, on: bool) {
-        let now = self.everyday_of(action);
-        let mut these = Vec::new();
-        for (device, _) in &now.general {
-            // The recorder is not only of this group.
-            if on || self.group.is_none() {
-                self.set_general(device, action, on);
-            }
-        }
-        for (camera, _) in &now.cameras {
-            let has_general = now.general.iter().any(|(d, _)| *d == camera.device);
-            let some = now.cameras.iter().any(|(c, own)| *own && c.device == camera.device);
-            // What each camera of a recorder had is kept, unless nobody would do it.
-            let needed = if on { !has_general || !some } else { !has_general || self.group.is_some() };
-            if needed {
-                these.push(camera.clone());
-            }
-        }
-        if !these.is_empty() {
-            self.set_cameras(action, on, these);
-        }
+        self.wanted.insert(action, on);
+        self.order(Request::Whole { action, on, to: self.target() });
     }
 
     fn set_general(&mut self, device: &str, action: Action, on: bool) {
@@ -275,14 +257,16 @@ impl App {
         ui.painter().circle_filled(circle, 18.0, if works { look.soft } else { look.field });
         let color = if works { look.accent } else { look.weak };
         ui.painter().text(circle, egui::Align2::CENTER_CENTER, drawing, FontId::proportional(19.0), color);
-        let mut on = works;
+        // Until it is done, as it was asked for.
+        let wanted = self.wanted.get(&action).copied();
+        let mut on = wanted.unwrap_or(works);
         let mut inside = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(action)
                 .max_rect(rect.shrink2(vec2(14.0, 8.0)))
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        if theme::toggle(&mut inside, &mut on, action_text(action)).changed() {
+        if theme::toggle(&mut inside, &mut on, action_text(action)).changed() && wanted.is_none() {
             self.turn(action, on);
         }
         let color = if stopped && count > 0 { look.red } else { look.weak };

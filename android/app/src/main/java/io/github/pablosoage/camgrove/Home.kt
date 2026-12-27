@@ -53,6 +53,10 @@ object Home {
     /** What is on in each camera. */
     var switches by mutableStateOf<Map<String, Map<String, Boolean>>>(emptyMap())
         private set
+
+    /** What each recorder lets its cameras do, whatever each of them says. */
+    var general by mutableStateOf<Map<String, Map<String, Boolean>>>(emptyMap())
+        private set
     var alerts by mutableStateOf<List<Alert>>(emptyList())
         private set
 
@@ -116,12 +120,22 @@ object Home {
         }
         known = true
         if (home.problem == null) hubProblem = null else if (hub != null) hubProblem = home.problem
-        val on = ask(request("switches", "all"))
-        (on.value as? JSONObject)?.takeIf { on.kind == "switches" }?.let { all ->
-            switches = all.each { id, s -> id to (s as JSONObject).each { k, v -> k to (v as Boolean) }.toMap() }.toMap()
-        }
+        on(ask(request("switches", "all")), "switches")?.let { switches = it }
+        on(ask(request("general")), "general")?.let { general = it }
         val last = ask(request("alerts"))
         (last.value as? JSONArray)?.takeIf { last.kind == "alerts" }?.let { alerts = it.objects().map(Alert::parse) }
+    }
+
+    private fun on(answer: Answer, kind: String) = (answer.value as? JSONObject)?.takeIf { answer.kind == kind }?.let { all ->
+        all.each { id, s -> id to (s as JSONObject).each { k, v -> k to (v as Boolean) }.toMap() }.toMap()
+    }
+
+    fun lets(device: String, action: String) = general[device]?.get(action) != false
+
+    /** Leaves something working in some cameras, or not, whatever it takes. Gives those that could not, and why. */
+    suspend fun whole(action: String, on: Boolean, to: Target): Map<String, String> {
+        val what = JSONObject().put("action", action).put("on", on).put("to", to.json())
+        return done(ask(request("whole", what))).also { refresh() }
     }
 
     /** Does something to many cameras. Gives those that could not, and why. */
@@ -147,6 +161,7 @@ object Home {
             photos.clear()
             info = Info()
             switches = emptyMap()
+            general = emptyMap()
             hubProblem = null
             refresh()
         }

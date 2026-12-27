@@ -298,6 +298,16 @@ pub enum Request {
     MailHere(CameraId),
     /// The switches that recorders have over those of their cameras. Answers [`Response::General`].
     General,
+    /// Leaves something working in some cameras, or not, whatever it takes: a recorder that does not let its cameras
+    /// is told to, and what each of them had is kept if it can be. Answers [`Response::Done`].
+    Whole {
+        /// What.
+        action: Action,
+        /// To turn it on, or off.
+        on: bool,
+        /// To which.
+        to: Target,
+    },
     /// Lets the cameras of a device do something, or none of them. What each has stays as it was.
     SetGeneral(String, Action, bool),
 }

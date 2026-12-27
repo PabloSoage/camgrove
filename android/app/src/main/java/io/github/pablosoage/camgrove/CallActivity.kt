@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.pablosoage.camgrove.ui.Alarm
 import io.github.pablosoage.camgrove.ui.Theme
 import io.github.pablosoage.camgrove.ui.sayProblems
 import kotlinx.coroutines.launch
@@ -74,7 +75,7 @@ class CallActivity : ComponentActivity() {
                 Arrangement.SpaceEvenly,
             ) {
                 Round(Icons.Rounded.Close, R.string.dismiss, Color(0xff5f6368)) { Alerts.dismiss(this@CallActivity, alert.camera) }
-                Round(Icons.Rounded.Campaign, R.string.siren, Color(0xffb3261e)) {
+                Round(Icons.Rounded.Campaign, R.string.siren, Alarm) {
                     Alerts.dismiss(this@CallActivity, alert.camera)
                     val app = applicationContext
                     Home.scope.launch { app.sayProblems(Home.act(Actions.SIREN, true, Target.These(listOf(alert.camera)))) }
