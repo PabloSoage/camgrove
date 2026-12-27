@@ -3,7 +3,7 @@
 # It is the one of the releases. To use the FFmpeg of the system instead: cargo build -p camgrove-desktop
 #
 # FFmpeg comes from vcpkg (vcpkg.json), which is brought here the first time. In Linux it needs:
-#   libdrm-dev libasound2-dev libclang-dev nasm pkg-config autoconf automake libtool
+#   libva-dev libdrm-dev libasound2-dev libclang-dev nasm pkg-config autoconf automake libtool
 #
 #   scripts/build-desktop.sh            # other arguments go to cargo, as in: clippy, test, --locked
 set -euo pipefail
@@ -25,7 +25,7 @@ if [ "$(git -C "$tool" rev-parse HEAD 2>/dev/null)" != "$baseline" ] || [ ! -x "
   git -C "$tool" checkout -q FETCH_HEAD
   "$tool/bootstrap-vcpkg.sh" -disableMetrics
 fi
-VCPKG_ROOT="$PWD/$tool" "$tool/vcpkg" install --triplet "$triplet" --x-manifest-root="$PWD" --x-install-root="$PWD/target/vcpkg"
+VCPKG_ROOT="$PWD/$tool" "$tool/vcpkg" install --overlay-ports=scripts/vcpkg --triplet "$triplet" --x-manifest-root="$PWD" --x-install-root="$PWD/target/vcpkg"
 export FFMPEG_DIR="$PWD/target/vcpkg/$triplet"
 
 what="${1:-}"

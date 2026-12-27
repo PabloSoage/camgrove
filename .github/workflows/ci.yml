@@ -113,7 +113,7 @@ jobs:
           key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}
           restore-keys: vcpkg-linux-
       - run: >
-          sudo apt-get update -qq && sudo apt-get install -y -qq nasm autoconf automake libtool pkg-config libdrm-dev
+          sudo apt-get update -qq && sudo apt-get install -y -qq nasm autoconf automake libtool pkg-config libva-dev libdrm-dev
           libasound2-dev libclang-dev xvfb imagemagick ffmpeg libgl1-mesa-dri libegl1 libxkbcommon-x11-0
       - run: scripts/build-desktop.sh --locked
         env:
@@ -129,8 +129,7 @@ jobs:
           ../debug/camgrove demo --port 9310 --video v.h264 --size 640x360 >demo.txt & sleep 2
           export CAMGROVE_FOLDER="$PWD/folder" CAMGROVE_CONFIG="$PWD/folder/home" CAMGROVE_PASSWORD=secret
           mkdir -p folder && ../debug/camgrove add 127.0.0.1 --port 9310
-          xvfb-run -s "-screen 0 1280x800x24" bash -c '../release/camgrove-desktop 2>app.log & app=$!; sleep 10; import -window root linux.png; kill -0 $app'
-          cat app.log
+          xvfb-run -s "-screen 0 1280x800x24" bash -c '../release/camgrove-desktop 2>app.log & app=$!; sleep 10; import -window root linux.png; cat app.log; kill -0 $app'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

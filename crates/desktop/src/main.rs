@@ -16,19 +16,7 @@ mod update;
 
 use eframe::egui;
 
-/// VA-API is linked in, and does not know where each system has the drivers of its graphics card.
-#[cfg(target_os = "linux")]
-fn find_drivers() {
-    const PLACES: &str = "/usr/lib/x86_64-linux-gnu/dri:/usr/lib64/dri:/usr/lib/dri";
-    if std::env::var_os("LIBVA_DRIVERS_PATH").is_none() {
-        // SAFETY: it is the first thing done, when there is only one thread.
-        unsafe { std::env::set_var("LIBVA_DRIVERS_PATH", PLACES) };
-    }
-}
-
 fn main() -> eframe::Result {
-    #[cfg(target_os = "linux")]
-    find_drivers();
     let filter =
         tracing_subscriber::EnvFilter::try_from_env("CAMGROVE_LOG").unwrap_or_else(|_| "warn,camgrove=info".into());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();

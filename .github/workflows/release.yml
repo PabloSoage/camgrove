@@ -53,7 +53,7 @@ jobs:
           path: ~/.cache/vcpkg/archives
           key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}
       - run: >
-          sudo apt-get update -qq && sudo apt-get install -y -qq nasm autoconf automake libtool pkg-config libdrm-dev
+          sudo apt-get update -qq && sudo apt-get install -y -qq nasm autoconf automake libtool pkg-config libva-dev libdrm-dev
           libasound2-dev libclang-dev
       - run: scripts/build-desktop.sh --locked && cargo build -p camgrove --release --locked
       - run: tar czf "camgrove-$GITHUB_REF_NAME-linux-x64.tar.gz" LICENSE THIRD_PARTY.md -C target/release camgrove camgrove-desktop

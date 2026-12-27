@@ -2,11 +2,11 @@
 
 # camgrove
 
-A light client for Reolink cameras, written in Rust, for Android, Windows and Linux. It is meant for phones that are no
-longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
+A light client for Reolink cameras, written in Rust, for Android, iOS, Windows, macOS and Linux. It is meant for phones
+that are no longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
 
-> **Not yet tried with a real camera**, only with simulated ones that speak the same protocol. In the desktop program,
-> alerts, talking and the connection with the hub are written but not yet tried. There are no releases: it has to be built.
+> **Not yet tried with a real camera**, only with simulated ones that speak the same protocol. There are no releases
+> yet: it has to be built.
 
 ## What it does
 
@@ -14,9 +14,10 @@ longer new, and for people who want the siren, the e-mail alerts and the live pi
 the cameras with one tap, or in a group of them. A camera can be left out of any of these. A *mode* does several of them
 together ("Night"), and a *guard* does them by itself: when somebody is seen at the gate at night, light up the yard.
 
-**Live.** H.264 and H.265 decoded by the phone, with sound, without recording anything, and saying what the video *really*
-is: size, pictures per second and bitrate, measured and not declared. Photo, recording in the phone, talking through the
-camera, moving it, zoom, places it remembers. Or all the cameras at once.
+**Live.** H.264 and H.265 decoded by the phone, with sound, without recording anything, and saying what the video
+*really* is: size, pictures per second and bitrate, measured and not declared. Photo, recording in the phone, talking
+through the camera, moving it, zoom, places it remembers, its rounds, its other lens if it has two, and recording in its
+own card right now. Or all the cameras at once.
 
 **Alerts without a cloud.** With the photo, as a notification or as a phone call that fills the screen of a locked phone;
 each camera can have its own way. They are kept encrypted in the phone.
@@ -26,17 +27,21 @@ each camera can have its own way. They are kept encrypted in the phone.
 **All the settings** in one page for each camera, and an advanced editor for everything else that the camera keeps: mail
 server, FTP, schedules painted over a week, detection zones painted over the picture, timelapse, patrols, chimes, scenes.
 
+**Who can enter** each camera: its users, with their passwords and what they may do.
+
 **A lock** with fingerprint, face or PIN, off by default.
 
-| | Android 10+ | Windows, Linux | Terminal |
-|---|:-:|:-:|:-:|
-| Siren, switches, groups, modes, guards | ✓ | ✓ | ✓ (no guards) |
-| Live video and sound | ✓ | ✓ | measures it |
-| Talking | ✓ | ✓ | |
-| Alerts | ✓ | ✓ | ✓ |
-| Recordings | ✓ | ✓ | ✓ |
-| Settings | ✓ | ✓ | ✓ (not the advanced ones) |
-| Being the hub | | | ✓ |
+| | Android 10+ | iOS 16+ | Windows, macOS, Linux | Terminal |
+|---|:-:|:-:|:-:|:-:|
+| Siren, switches, groups | ✓ | ✓ | ✓ | ✓ |
+| Making modes and guards | ✓ | only using modes | ✓ | modes |
+| Live video and sound | ✓ | ✓ | ✓ | measures it |
+| Talking | ✓ | ✓ | ✓ | |
+| Alerts | ✓ | only while it is open | while it is open | ✓ |
+| Recordings | ✓ | ✓ | ✓ | ✓ |
+| Settings | ✓ | not the advanced ones | ✓ | not the advanced ones |
+| Tells when there is a new version | ✓ | | ✓ | |
+| Being the hub | | | | ✓ |
 
 ## The hub: from outside, without opening the cameras
 
@@ -47,11 +52,18 @@ scans. Phones talk only with it, over TLS 1.3 with the hybrid post-quantum key e
 each phone has its own key, which can be taken away. One port is opened in the router, the hub's, and never those of the
 cameras. However many look, each camera sends its video once.
 
+**Cameras with a battery** sleep, and nobody can stay connected to them. With `camgrove hub --mail 0.0.0.0:2525` the hub
+takes the e-mails that they send when they wake up, and makes of each an alert with its photo. The app sets the camera up
+with one tap.
+
+**Without a hub**, a camera can also be reached from outside by its UID, through Reolink's servers, as the official app
+does. It is off until it is turned on for each camera, or the camera is added by its UID. The protection is then only that
+of the camera: see [SECURITY.md](SECURITY.md).
+
 ## What it does not do
 
-- Remote access through Reolink's own servers (by the camera's UID). The hub is for that.
-- Alerts from a camera with a battery while it sleeps: it would have to stay connected, and the battery would last days.
-  Its own e-mail alerts do work, and camgrove configures them.
+- Signing in with a Reolink account. What a camera asks for is its own user and password.
+- Alerts in an iPhone with the app closed: Apple only lets them through its servers, with a paid account.
 - Cameras tied to a Reolink account that refuse a local user.
 
 ## Building
@@ -63,7 +75,10 @@ Rust 1.95 or later.
 
 - **Android**: Android SDK and NDK, JDK 21, `cargo install cargo-ndk`; then `./gradlew :app:assembleDebug` in `android`.
 - **Windows**: `scripts\build-windows.ps1` builds FFmpeg with vcpkg the first time, and links it in.
+- **macOS**: `scripts/build-desktop.sh` does the same, and `scripts/package-macos.sh` makes `Camgrove.app`.
+- **iOS**: in a Mac, `ios/build.sh device`, and XcodeGen in `ios`.
 - **Linux**: `libasound2-dev libclang-dev libavcodec-dev libavutil-dev pkg-config`, then `cargo build -p camgrove-desktop`.
+  `scripts/build-desktop.sh` links FFmpeg in.
 
 ## How it is made
 
@@ -72,8 +87,9 @@ Rust 1.95 or later.
 | `crates/baichuan` | The protocol of the cameras, over TCP and UDP, and the simulated camera |
 | `crates/core` | The home: many cameras, groups, alerts, the hub and its encryption |
 | `crates/cli` | The terminal program, which is also the hub |
-| `crates/desktop` | The program for Windows and Linux: egui, and FFmpeg to decode |
+| `crates/desktop` | The program for Windows, macOS and Linux: egui, and FFmpeg to decode |
 | `crates/android`, `android` | The app: Rust below, Jetpack Compose above, the decoder of the phone |
+| `crates/ios`, `ios` | The same with SwiftUI |
 
 ## Security
 

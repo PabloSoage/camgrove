@@ -274,4 +274,19 @@ mod tests {
         assert!(take(&b"abd"[..], good, &to, &mut |_| ()).is_err());
         std::fs::remove_file(to).unwrap();
     }
+
+    /// With the real GitHub: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "it needs internet"]
+    fn github_answers() {
+        assert!(check().is_ok());
+        let list = super::json("https://api.github.com/repos/PabloSoage/Rustify/releases?per_page=5").unwrap();
+        let all = list.as_array().unwrap().iter().filter_map(release).flat_map(|r| r.packages);
+        let package = all.into_iter().next().unwrap();
+        let folder = std::env::temp_dir().join(format!("camgrove-github-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = download(&package, &folder, |_| ()).unwrap();
+        assert!(file.metadata().unwrap().len() > 0);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

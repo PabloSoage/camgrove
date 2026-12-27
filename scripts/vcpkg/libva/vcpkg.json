@@ -1,0 +1,6 @@
+{
+  "name": "libva",
+  "version-string": "system",
+  "description": "The libva of the system: each one has the drivers of its graphics card, and an old one is enough",
+  "supports": "linux"
+}
