@@ -86,10 +86,43 @@ fn range(start: Moment, end: Moment) -> String {
 /// What there is of a day: from when to when, and what was seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recordings {
-    /// The files.
-    pub files: Vec<(Moment, Moment)>,
+    /// The files, with all that was seen in each.
+    pub files: Vec<Piece>,
     /// The parts in which something was seen.
-    pub events: Vec<(Moment, Moment, Vec<String>)>,
+    pub events: Vec<Piece>,
+}
+
+/// From when to when, and what was seen, what matters most first: `motion` only if it was nothing that has a name.
+pub type Piece = (Moment, Moment, Vec<String>);
+
+/// What has a name in the apps.
+const NAMED: [&str; 9] = ["visitor", "face", "people", "package", "cry", "vehicle", "dog_cat", "other", "motion"];
+
+fn in_order(kinds: &[&str]) -> Vec<String> {
+    NAMED.iter().filter(|k| kinds.contains(k)).map(|&k| k.to_owned()).collect()
+}
+
+/// What made an event, as the camera writes it.
+fn made_by(text: &str) -> Vec<String> {
+    let kinds = text.split(',').map(str::trim).filter(|k| !k.is_empty());
+    let mut kinds: Vec<_> = kinds
+        .map(|k| match k {
+            "md" | "pir" | "other" => "motion",
+            k if NAMED.contains(&k) => k,
+            _ => "other",
+        })
+        .collect();
+    // Whoever walks also moves, and that says nothing.
+    if kinds.iter().any(|k| *k != "motion") {
+        kinds.retain(|k| *k != "motion");
+    }
+    in_order(&kinds)
+}
+
+/// What was seen from a moment to another.
+fn seen_in(events: &[Piece], start: Moment, end: Moment) -> Vec<String> {
+    let inside = events.iter().filter(|(a, b, _)| *a < end && *b > start);
+    in_order(&inside.flat_map(|e| e.2.iter().map(String::as_str)).collect::<Vec<_>>())
 }
 
 impl Camera {
@@ -121,14 +154,15 @@ impl Camera {
     pub async fn recordings(&self, channel: u8, date: (u16, u8, u8), quality: Quality) -> Result<Recordings, Error> {
         let range = range(Moment { date, time: (0, 0, 0) }, Moment { date, time: (23, 59, 59) });
         let uid = self.uid(channel).await;
-        let mut found = Recordings { files: self.files(channel, &range, &uid, quality).await?, events: Vec::new() };
+        let files = self.files(channel, &range, &uid, quality).await?;
         // Not every camera says what it saw.
-        match self.moments(channel, &range, &uid, quality).await {
-            Ok(events) => found.events = events,
+        let events = match self.moments(channel, &range, &uid, quality).await {
+            Ok(events) => events,
             Err(e @ (Error::Connection(_) | Error::Timeout)) => return Err(e),
-            Err(_) => {}
-        }
-        Ok(found)
+            Err(_) => Vec::new(),
+        };
+        let files = files.into_iter().map(|(a, b)| (a, b, seen_in(&events, a, b))).collect();
+        Ok(Recordings { files, events })
     }
 
     async fn files(&self, channel: u8, range: &str, uid: &str, q: Quality) -> Result<Vec<(Moment, Moment)>, Error> {
@@ -174,13 +208,7 @@ impl Camera {
         Ok(files)
     }
 
-    async fn moments(
-        &self,
-        channel: u8,
-        range: &str,
-        uid: &str,
-        quality: Quality,
-    ) -> Result<Vec<(Moment, Moment, Vec<String>)>, Error> {
+    async fn moments(&self, channel: u8, range: &str, uid: &str, quality: Quality) -> Result<Vec<Piece>, Error> {
         let stream = match quality {
             Quality::Main => 0,
             Quality::Sub => 1,
@@ -203,12 +231,7 @@ impl Camera {
                 for video in &videos {
                     let when = |name| video.find(name).and_then(Moment::read);
                     if let (Some(start), Some(end)) = (when("startTime"), when("endTime")) {
-                        let kinds = video.get("alarmType").unwrap_or("").split(',').map(str::trim);
-                        let kinds = kinds.filter(|k| !k.is_empty()).map(|k| match k {
-                            "md" | "pir" | "other" => "motion".to_owned(),
-                            k => k.to_owned(),
-                        });
-                        events.push((start, end, kinds.collect()));
+                        events.push((start, end, made_by(video.get("alarmType").unwrap_or(""))));
                     }
                 }
                 if videos.is_empty() || page.number::<u8>("bFinished") != Some(0) {
@@ -255,6 +278,27 @@ fn days_of(year: u16, month: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_made_an_event_is_told_apart() {
+        for (said, kinds) in [
+            ("md", vec!["motion"]),
+            ("other", vec!["motion"]),
+            ("md, people", vec!["people"]),
+            ("dog_cat,md,people", vec!["people", "dog_cat"]),
+            ("md, crossline", vec!["other"]),
+            ("", vec![]),
+        ] {
+            assert_eq!(made_by(said), kinds, "{said}");
+        }
+        let at = |h: u8, m: u8| Moment { date: (2026, 12, 26), time: (h, m, 0) };
+        let events = [
+            (at(7, 59), at(8, 1), made_by("vehicle")),
+            (at(8, 3), at(8, 4), made_by("md")),
+            (at(9, 0), at(9, 1), made_by("face")),
+        ];
+        assert_eq!(seen_in(&events, at(8, 0), at(9, 0)), ["vehicle", "motion"]);
+    }
 
     #[test]
     fn moments_are_written_and_read() {

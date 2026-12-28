@@ -262,16 +262,14 @@ struct RecordingsView: View {
             DatePicker(t("recordings"), selection: $day, in: ...Date(), displayedComponents: .date)
             if let events {
                 if events.isEmpty, files.isEmpty { Text(t("nothing_recorded")) }
-                let kinds = Set(events.flatMap(\.seen)).sorted()
-                // In a day of a busy street there are hundreds.
-                if kinds.count > 1 {
-                    Picker(t("section_detection"), selection: $only) {
-                        Text(t("all")).tag("")
-                        ForEach(kinds, id: \.self) { Text(word("seen", $0)).tag($0) }
-                    }
-                }
-                ForEach(events.filter { !kinds.contains(only) || $0.seen.contains(only) }) { row($0, $0.seen.map { word("seen", $0) }.joined(separator: ", ")) }
-                if !files.isEmpty { Section(t("whole_files")) { ForEach(files) { row($0, "") } } }
+                // Some cameras do not say what they saw.
+                if !events.isEmpty { kinds(events) }
+                let wanted = { (p: Piece) in events.isEmpty || only.isEmpty || p.seen.contains(only) }
+                let those = events.filter(wanted)
+                if those.isEmpty, !events.isEmpty { Text(t("nothing_like_it")) }
+                ForEach(those) { row($0, whole: false) }
+                let whole = files.filter(wanted)
+                if !whole.isEmpty { Section(t("whole_files")) { ForEach(whole) { row($0, whole: true) } } }
             } else {
                 ProgressView()
             }
@@ -288,13 +286,68 @@ struct RecordingsView: View {
         }
     }
 
-    private func row(_ p: Piece, _ seen: String) -> some View {
-        NavigationLink { PlayView(camera: camera, piece: p) } label: {
-            VStack(alignment: .leading) {
-                Text(p.text).monospacedDigit()
-                if !seen.isEmpty { Text(seen).font(.caption).foregroundStyle(.secondary) }
+    /// What to list: everything, or only what was made by something. With how many there are of each.
+    private func kinds(_ events: [Piece]) -> some View {
+        let all = (Self.main + events.flatMap(\.seen) + [only]).reduce(into: [String]()) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach([""] + all, id: \.self) { k in
+                    let many = k.isEmpty ? events.count : events.filter { $0.seen.contains(k) }.count
+                    let name = k.isEmpty ? t("all") : word("kind", k)
+                    Button { only = k } label: {
+                        HStack(spacing: 6) {
+                            if !k.isEmpty { Drawing(what: k) }
+                            Text(name)
+                            Text("\(many)").foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 36)
+                        .background(only == k ? AnyShapeStyle(Color.leaf.opacity(0.22)) : AnyShapeStyle(.quaternary), in: Capsule())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("\(name): \(many)").accessibilityAddTraits(only == k ? .isSelected : [])
+                }
             }
         }
+    }
+
+    /// What is always offered, as it is what cameras tell apart.
+    private static let main = ["motion", "people", "dog_cat", "vehicle"]
+
+    private func row(_ p: Piece, whole: Bool) -> some View {
+        let names = (p.seen.isEmpty && !whole ? ["motion"] : p.seen).map { word("seen", $0) }.joined(separator: ", ")
+        return NavigationLink { PlayView(camera: camera, piece: p) } label: {
+            HStack(spacing: 12) {
+                if !whole { Drawing(what: p.seen.first ?? "motion").frame(width: 26) }
+                VStack(alignment: .leading) {
+                    if !whole { Text(names) }
+                    Text(p.text).monospacedDigit().font(whole ? .body : .caption).foregroundStyle(whole ? .primary : .secondary)
+                }
+                if whole {
+                    Spacer()
+                    HStack(spacing: 4) { ForEach(p.seen, id: \.self) { Drawing(what: $0) } }
+                        .font(.footnote).accessibilityElement().accessibilityLabel(names)
+                }
+            }
+        }
+    }
+}
+
+/// The drawing and the colour of what was seen: the same ones in every app.
+struct Drawing: View {
+    let what: String
+
+    var body: some View {
+        let (name, color): (String, Color) = switch what {
+        case "people": ("figure.stand", Color(red: 0.18, green: 0.53, blue: 0.87))
+        case "face": ("face.smiling", Color(red: 0.18, green: 0.53, blue: 0.87))
+        case "dog_cat": ("pawprint.fill", Color(red: 0.85, green: 0.51, blue: 0.17))
+        case "vehicle": ("car.fill", Color(red: 0.56, green: 0.39, blue: 0.88))
+        case "visitor": ("bell.fill", Color(red: 0.79, green: 0.31, blue: 0.49))
+        case "package": ("shippingbox.fill", Color(red: 0.66, green: 0.45, blue: 0.23))
+        case "cry": ("waveform", Color(red: 0.79, green: 0.31, blue: 0.49))
+        case "other": ("exclamationmark.circle", .secondary)
+        default: ("figure.walk.motion", .secondary)
+        }
+        Image(systemName: name).foregroundStyle(color)
     }
 }
 

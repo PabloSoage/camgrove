@@ -58,6 +58,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.pablosoage.camgrove.Gallery
 import io.github.pablosoage.camgrove.Home
@@ -94,12 +101,23 @@ private val MOMENT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale
 
 private fun time(moment: String) = LocalDateTime.parse(moment).format(TIME)
 
-private fun icon(what: String) = when (what) {
-    Seen.PEOPLE, Seen.FACE -> Icons.Rounded.Person
-    Seen.VEHICLE -> Icons.Rounded.DirectionsCar
-    Seen.ANIMAL -> Icons.Rounded.Pets
-    Seen.VISITOR -> Icons.Rounded.Notifications
-    else -> Icons.AutoMirrored.Rounded.DirectionsRun
+/** The drawing and the colour of what was seen: the same ones in every app. */
+@Composable
+private fun Drawing(what: String?, size: Dp = 24.dp) {
+    val weak = MaterialTheme.colorScheme.onSurfaceVariant
+    val (drawing, color) = when (what) {
+        Seen.PEOPLE -> Icons.Rounded.Person to Color(0xff2f86de)
+        Seen.FACE -> Icons.Rounded.Face to Color(0xff2f86de)
+        Seen.ANIMAL -> Icons.Rounded.Pets to Color(0xffd9822b)
+        Seen.VEHICLE -> Icons.Rounded.DirectionsCar to Color(0xff8f63e0)
+        Seen.VISITOR -> Icons.Rounded.Notifications to Color(0xffc94f7c)
+        Seen.PACKAGE -> Icons.Rounded.Inventory2 to Color(0xffa9743a)
+        Seen.CRY -> Icons.Rounded.ChildCare to Color(0xffc94f7c)
+        Seen.OTHER -> Icons.Rounded.ErrorOutline to weak
+        null -> Icons.Rounded.Movie to weak
+        else -> Icons.AutoMirrored.Rounded.DirectionsRun to weak
+    }
+    Icon(drawing, null, Modifier.size(size), tint = color)
 }
 
 /** The days with something, and what there is of each. */
@@ -151,46 +169,58 @@ fun RecordingsScreen(camera: String) = Page(stringResource(R.string.recordings) 
     }
     Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)), style = MaterialTheme.typography.titleMedium)
     val now = found
-    val kinds = Seen.ORDER.filter { k -> now?.events.orEmpty().any { k in it.seen } }
-    // In a day of a busy street there are hundreds.
-    if (kinds.size > 1) {
+    val events = now?.events.orEmpty()
+    // Some cameras do not say what they saw.
+    val chosen = only.takeIf { events.isNotEmpty() }
+    if (events.isNotEmpty()) {
+        val kinds = (Seen.MAIN + events.flatMap { it.seen } + listOfNotNull(chosen)).distinct()
         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
             (listOf(null) + kinds).forEach { k ->
+                val many = if (k == null) events.size else events.count { k in it.seen }
                 FilterChip(
-                    k == only.takeIf { it in kinds }, { only = k },
-                    { Text(stringResource(if (k == null) R.string.all else Names.seen(k))) },
+                    k == chosen, { only = k },
+                    { Text(stringResource(if (k == null) R.string.all else Names.kind(k)) + "  $many") },
+                    leadingIcon = k?.let { { Drawing(it, 18.dp) } },
                 )
             }
         }
     }
+    val wanted = { p: Piece -> chosen == null || chosen in p.seen }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (now == null) item { Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator() } }
         if (now?.problem != null) item { Problem(stringResource(Names.problem(now.problem))) }
         if (now != null && now.problem == null && now.files.isEmpty() && now.events.isEmpty()) {
             item { Text(stringResource(R.string.nothing_recorded), Modifier.padding(24.dp)) }
         }
-        items(now?.events.orEmpty().filter { only !in kinds || only in it.seen }) { PieceRow(camera, it) }
-        if (now?.files?.isNotEmpty() == true) {
+        if (chosen != null && events.none(wanted)) {
+            item { Text(stringResource(R.string.nothing_like_it), Modifier.padding(24.dp)) }
+        }
+        items(events.filter(wanted)) { PieceRow(camera, it, whole = false) }
+        val files = now?.files.orEmpty().filter(wanted)
+        if (files.isNotEmpty()) {
             item { Text(stringResource(R.string.whole_files), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium) }
         }
-        items(now?.files.orEmpty()) { PieceRow(camera, it) }
+        items(files) { PieceRow(camera, it, whole = true) }
     }
 }
 
 @Composable
-private fun PieceRow(camera: String, piece: Piece) {
-    val what = Seen.ORDER.firstOrNull { it in piece.seen }
+private fun PieceRow(camera: String, piece: Piece, whole: Boolean) {
     val lasts = Duration.between(LocalDateTime.parse(piece.start), LocalDateTime.parse(piece.end)).seconds
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable { Navigation.go(Place.Recorded(camera, piece.start, piece.end)) }.padding(14.dp),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {
-        Icon(if (what == null) Icons.Rounded.Movie else icon(what), null, tint = MaterialTheme.colorScheme.primary)
+        Drawing(if (whole) null else piece.seen.firstOrNull() ?: Seen.MOTION)
+        val names = piece.seen.ifEmpty { listOf(Seen.MOTION) }.map { stringResource(Names.seen(it)) }.joinToString()
         Text(
-            if (what == null) time(piece.start) + " – " + time(piece.end) else time(piece.start) + "  " + stringResource(Names.seen(what)),
+            if (whole) time(piece.start) + " – " + time(piece.end) else time(piece.start) + "  " + names,
             Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
         )
+        if (whole && piece.seen.isNotEmpty()) {
+            Row(Modifier.semantics { contentDescription = names }, Arrangement.spacedBy(2.dp)) { piece.seen.forEach { Drawing(it, 18.dp) } }
+        }
         Text("%d:%02d".format(lasts / 60, lasts % 60), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

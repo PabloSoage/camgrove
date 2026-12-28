@@ -191,9 +191,13 @@ object Seen {
     const val PACKAGE = "package"
     const val CRY = "cry"
     const val MOTION = "motion"
+    const val OTHER = "other"
 
     /** The first ones matter more. */
     val ORDER = listOf(VISITOR, FACE, PEOPLE, PACKAGE, CRY, VEHICLE, ANIMAL, MOTION)
+
+    /** What is always offered to choose from, as it is what cameras tell apart. */
+    val MAIN = listOf(MOTION, PEOPLE, ANIMAL, VEHICLE)
 }
 
 data class Encoding(

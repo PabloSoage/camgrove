@@ -259,9 +259,14 @@ async fn recordings_are_found_and_played_at_the_pace_of_who_watches() {
     let (mock, camera) = camera(Model::default()).await;
     assert_eq!(camera.recorded_days(0, 2026, 12).await.unwrap(), [1, 26]);
     let day = camera.recordings(0, (2026, 12, 26), Quality::Main).await.unwrap();
-    assert_eq!((day.files.len(), day.events.len()), (2, 1));
+    assert_eq!((day.files.len(), day.events.len()), (2, 4));
     assert_eq!(day.files[1].0.to_string(), "2026-12-26T18:30:00");
-    assert_eq!(day.events[0].2, ["motion", "people"]);
+    let kinds: Vec<_> = day.events.iter().map(|e| e.2.join(" ")).collect();
+    assert_eq!(kinds, ["motion", "dog_cat", "people", "vehicle"]);
+    assert_eq!(
+        (&day.files[0].2[..], &day.files[1].2[..]),
+        (&["dog_cat", "motion"].map(String::from)[..], &["people", "vehicle"].map(String::from)[..])
+    );
     assert_eq!(camera.recordings(0, (2026, 12, 25), Quality::Main).await.unwrap(), Recordings::default());
 
     let own = Camera::connect(&login(&mock, "secret")).await.unwrap();

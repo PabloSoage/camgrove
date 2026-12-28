@@ -72,6 +72,21 @@ pub fn look(ui: &Ui) -> &'static Look {
     if ui.visuals().dark_mode { &DARK } else { &LIGHT }
 }
 
+/// The drawing and the colour of what was seen: the same ones in every app.
+pub fn kind(kind: &str, weak: Color32) -> (&'static str, Color32) {
+    match kind {
+        "people" => (icon::PERSON, rgb(0x2f86de)),
+        "face" => (icon::SMILEY, rgb(0x2f86de)),
+        "dog_cat" => (icon::PAW_PRINT, rgb(0xd9822b)),
+        "vehicle" => (icon::CAR, rgb(0x8f63e0)),
+        "visitor" => (icon::BELL, rgb(0xc94f7c)),
+        "package" => (icon::PACKAGE, rgb(0xa9743a)),
+        "cry" => (icon::BABY, rgb(0xc94f7c)),
+        "other" => (icon::WARNING_CIRCLE, weak),
+        _ => (icon::PERSON_SIMPLE_RUN, weak),
+    }
+}
+
 fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }

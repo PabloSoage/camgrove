@@ -649,4 +649,8 @@
     <string name="set_screen_mouse">Speed of the mouse</string>
     <string name="set_screen_transparency">Transparency of the menus</string>
     <string name="set_screen_mute">Without sound</string>
+    <string name="seen_other">Another alert</string>
+    <string name="kind_visitor">Doorbell</string>
+    <string name="kind_cry">Crying</string>
+    <string name="nothing_like_it">Nothing of this kind that day</string>
 </resources>

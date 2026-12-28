@@ -19,7 +19,7 @@ pub use api::*;
 pub use camgrove_baichuan as baichuan;
 pub use camgrove_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
 pub use camgrove_baichuan::{
-    Area, Chime, Detector, Disk, Field, Hidden, Login, MOTION, Media, Moment, Patrol, Plan, Preset, Quality,
+    Area, Chime, Detector, Disk, Field, Hidden, Login, MOTION, Media, Moment, Patrol, Piece, Plan, Preset, Quality,
     Recordings, Sizes, Turn, User, UserChange, VideoCodec, Zone, decode_adpcm, is_uid,
 };
 pub use discover::discover;

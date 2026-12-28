@@ -34,7 +34,7 @@ pub use hidden::{Area, Hidden};
 pub use media::{Media, VideoCodec};
 pub use more::{Patrol, User, UserChange};
 pub use ptz::{Preset, Turn};
-pub use recordings::{Moment, Recordings};
+pub use recordings::{Moment, Piece, Recordings};
 pub use talk::Talk;
 
 /// What can go wrong with a camera.

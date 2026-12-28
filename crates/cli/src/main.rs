@@ -692,8 +692,10 @@ async fn recordings(home: &Home, camera: CameraId, date: &str) -> Result {
         [y, m, d] => {
             let request = Request::Recordings(camera, (y, small(m)?, small(d)?), Quality::Main);
             if let Response::Recordings(day) = ask(home, request).await? {
-                day.files.iter().for_each(|(a, b)| println!("{a} {b}"));
-                day.events.iter().for_each(|(a, b, seen)| println!("{a} {b} {}", seen.join(", ")));
+                for (title, all) in [("files", day.files), ("events", day.events)] {
+                    println!("{title}:");
+                    all.iter().for_each(|(a, b, seen)| println!("  {a} {b} {}", seen.join(", ")));
+                }
             }
         }
         _ => return Err("the date is like 2026-12 or 2026-12-26".into()),

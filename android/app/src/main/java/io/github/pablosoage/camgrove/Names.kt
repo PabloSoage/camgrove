@@ -374,6 +374,8 @@ object Names {
         Seen.ANIMAL -> R.string.kind_animal
         Seen.FACE -> R.string.kind_face
         Seen.PACKAGE -> R.string.kind_package
+        Seen.VISITOR -> R.string.kind_visitor
+        Seen.CRY -> R.string.kind_cry
         else -> R.string.kind_other
     }
 
@@ -396,6 +398,7 @@ object Names {
         Seen.FACE -> R.string.seen_face
         Seen.PACKAGE -> R.string.seen_package
         Seen.CRY -> R.string.seen_cry
+        Seen.OTHER -> R.string.seen_other
         else -> R.string.seen_motion
     }
 

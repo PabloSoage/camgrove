@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use camgrove_core::{CameraId, Moment, Quality, Recordings, Request, Response};
+use camgrove_core::{CameraId, Moment, Piece, Quality, Recordings, Request, Response};
 use eframe::egui::{self, Align, Button, Color32, FontId, Layout, RichText, Sense, Ui, Vec2, vec2};
 
 use super::{App, Page, after, between, file, problem_text, seen_text, time, when};
@@ -10,10 +10,16 @@ use crate::live::Source;
 use crate::text::{t, word};
 use crate::theme::{self, icon, look};
 
-/// A line of a list, that can be pressed.
-fn piece(ui: &mut Ui, drawing: &str, name: &str, at: &str, here: bool) -> bool {
+/// What is always offered, as it is what cameras tell apart. The rest, only if there is some.
+const MAIN: [&str; 4] = ["motion", "people", "dog_cat", "vehicle"];
+
+/// A line of a list, that can be pressed: with what was seen, and the hour or the drawings at the end.
+fn piece(ui: &mut Ui, (drawing, color): (&str, Color32), name: &str, at: &str, seen: &[String], here: bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, here, name));
+    r.widget_info(|| {
+        let all = if seen.is_empty() { name.to_owned() } else { format!("{name}: {}", seen_text(seen)) };
+        egui::WidgetInfo::selected(egui::Role::Button, true, here, all)
+    });
     if ui.is_rect_visible(rect) {
         let look = look(ui);
         if here || r.hovered() {
@@ -22,14 +28,69 @@ fn piece(ui: &mut Ui, drawing: &str, name: &str, at: &str, here: bool) -> bool {
         let write = |at: egui::Pos2, align, text: &str, size, color| {
             ui.painter().text(at, align, text, FontId::proportional(size), color)
         };
-        write(rect.left_center() + vec2(16.0, 0.0), egui::Align2::CENTER_CENTER, drawing, 16.0, look.weak);
+        write(rect.left_center() + vec2(16.0, 0.0), egui::Align2::CENTER_CENTER, drawing, 17.0, color);
         let hour = write(rect.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, at, 12.5, look.weak);
+        for (i, kind) in seen.iter().rev().enumerate() {
+            let (drawing, color) = theme::kind(kind, look.weak);
+            let place = rect.right_center() - vec2(18.0 + 20.0 * i as f32, 0.0);
+            write(place, egui::Align2::CENTER_CENTER, drawing, 16.0, color);
+        }
         let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), FontId::proportional(13.5), look.text);
         job.wrap = egui::text::TextWrapping::truncate_at_width(hour.left() - rect.left() - 40.0);
         let words = ui.painter().layout_job(job);
         ui.painter().galley(rect.left_center() + vec2(32.0, -words.size().y / 2.0), words, look.text);
     }
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// What to list: everything, or only what was made by something. With how many there are of each.
+fn kinds(ui: &mut Ui, found: &Recordings, only: &mut Option<String>) {
+    let many = |k: &str| found.events.iter().filter(|e| e.2.iter().any(|s| s == k)).count();
+    let mut all: Vec<&str> = MAIN.to_vec();
+    for k in found.events.iter().flat_map(|e| &e.2).chain(only.as_ref()) {
+        if !all.contains(&k.as_str()) {
+            all.push(k);
+        }
+    }
+    let mut new = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+        for k in std::iter::once(None).chain(all.into_iter().map(Some)) {
+            let look = look(ui);
+            let here = only.as_deref() == k;
+            let many = k.map_or(found.events.len(), many);
+            let name = k.map_or_else(|| t("all").to_owned(), |k| word("kind", k));
+            let color = if many == 0 && !here { look.weak } else { look.text };
+            let mut job = egui::text::LayoutJob::default();
+            let mut write = |text: &str, size, color| {
+                let format = egui::TextFormat {
+                    valign: Align::Center,
+                    ..egui::TextFormat::simple(FontId::proportional(size), color)
+                };
+                job.append(text, 0.0, format);
+            };
+            if let Some(k) = k {
+                let (drawing, color) = theme::kind(k, look.weak);
+                write(&format!("{drawing} "), 15.0, color);
+            }
+            write(&name, 12.5, color);
+            write(&format!("  {many}"), 12.0, look.weak);
+            let fill = if here { look.soft } else { look.field };
+            let r = ui.scope(|ui| {
+                ui.spacing_mut().button_padding = vec2(9.0, 5.0);
+                ui.add(Button::new(job).fill(fill).corner_radius(14).min_size(vec2(0.0, 28.0)))
+            });
+            let r = r.inner;
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, here, format!("{name}: {many}")));
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                new = Some(k.map(str::to_owned));
+            }
+        }
+    });
+    ui.add_space(8.0);
+    if let Some(new) = new {
+        *only = new;
+    }
 }
 
 impl App {
@@ -144,38 +205,36 @@ impl App {
                     if found.files.is_empty() && found.events.is_empty() {
                         theme::hint(ui, t("nothing_recorded"));
                     }
-                    let mut kinds: Vec<_> = found.events.iter().flat_map(|e| &e.2).collect();
-                    kinds.sort_unstable();
-                    kinds.dedup();
-                    // In a day of a busy street there are hundreds.
-                    if kinds.len() > 1 {
-                        let name = |k: Option<&String>| k.map_or_else(|| t("all").to_owned(), |k| word("seen", k));
-                        let only = &mut self.calendar.only;
-                        egui::ComboBox::from_id_salt("only")
-                            .selected_text(name(only.as_ref().filter(|o| kinds.contains(o))))
-                            .width(ui.available_width() - 8.0)
-                            .show_ui(ui, |ui| {
-                                for k in std::iter::once(None).chain(kinds.iter().copied().map(Some)) {
-                                    ui.selectable_value(only, k.cloned(), name(k));
-                                }
-                            });
-                        ui.add_space(6.0);
+                    let only = &mut self.calendar.only;
+                    // Some cameras do not say what they saw.
+                    if found.events.is_empty() {
+                        *only = None;
+                    } else {
+                        kinds(ui, found, only);
                     }
-                    let only = self.calendar.only.as_ref().filter(|o| kinds.contains(o));
-                    for (a, b, seen) in found.events.iter().rev().filter(|e| only.is_none_or(|o| e.2.contains(o))) {
-                        let drawing =
-                            if seen.iter().any(|s| s == "people") { icon::PERSON } else { icon::PERSON_SIMPLE_RUN };
-                        if piece(ui, drawing, &seen_text(seen), &time(*a), playing == Some((*a, *b))) {
+                    let look = look(ui);
+                    let wanted = |e: &&Piece| only.as_ref().is_none_or(|o| e.2.contains(o));
+                    let (events, files): (Vec<_>, Vec<_>) = (
+                        found.events.iter().rev().filter(wanted).collect(),
+                        found.files.iter().rev().filter(wanted).collect(),
+                    );
+                    if only.is_some() && events.is_empty() {
+                        theme::hint(ui, t("nothing_like_it"));
+                    }
+                    for (a, b, seen) in events {
+                        let drawing = theme::kind(seen.first().map_or("motion", String::as_str), look.weak);
+                        if piece(ui, drawing, &seen_text(seen), &time(*a), &[], playing == Some((*a, *b))) {
                             chosen = Some((*a, *b));
                         }
                     }
-                    if !found.files.is_empty() {
+                    if !files.is_empty() {
                         ui.add_space(10.0);
                         theme::hint(ui, t("whole_files"));
                     }
-                    for (a, b) in found.files.iter().rev() {
+                    for (a, b, seen) in files {
                         let name = format!("{} – {}", time(*a), time(*b));
-                        if piece(ui, icon::FILM_STRIP, &name, "", playing == Some((*a, *b))) {
+                        let drawing = (icon::FILM_STRIP, look.weak);
+                        if piece(ui, drawing, &name, "", seen, playing == Some((*a, *b))) {
                             chosen = Some((*a, *b));
                         }
                     }

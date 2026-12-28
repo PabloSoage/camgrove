@@ -201,7 +201,7 @@ impl Mock {
     }
 }
 
-/// On the 1st and the 26th of every month there is something: two files, and somebody in the second.
+/// On the 1st and the 26th of every month there is something: two files, with one event of each kind.
 fn recordings(cmd: u32, asked: &Element, turn: &mut bool) -> Option<String> {
     let n = |name| asked.number::<u32>(name);
     // As the real ones: one word that is not known, and all is refused.
@@ -238,11 +238,13 @@ fn recordings(cmd: u32, asked: &Element, turn: &mut bool) -> Option<String> {
             } else if !there {
                 xml::body("alarmVideoInfo", "<bFinished>1</bFinished><alarmVideoList/>")
             } else {
-                let times = when_of(&asked, "startTime", (18, 31)) + &when_of(&asked, "endTime", (18, 32));
-                let video = format!(
-                    "<alarmVideo><fileName>01x</fileName><alarmType>md, people</alarmType>{times}</alarmVideo>"
-                );
-                let list = format!("<bFinished>1</bFinished><alarmVideoList>{video}</alarmVideoList>");
+                let video = |(kind, h, m): (&str, u32, u32)| {
+                    let times = when_of(&asked, "startTime", (h, m)) + &when_of(&asked, "endTime", (h, m + 1));
+                    format!("<alarmVideo><fileName>01x</fileName><alarmType>{kind}</alarmType>{times}</alarmVideo>")
+                };
+                let all = [("md", 8, 1), ("dog_cat", 8, 3), ("md, people", 18, 31), ("vehicle, md", 18, 35)];
+                let list = all.map(video).concat();
+                let list = format!("<bFinished>1</bFinished><alarmVideoList>{list}</alarmVideoList>");
                 xml::body("alarmVideoInfo", &list)
             }
         }
