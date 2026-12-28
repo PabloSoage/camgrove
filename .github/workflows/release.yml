@@ -5,6 +5,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A rehearsal: it builds everything and makes no draft.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -98,6 +100,7 @@ jobs:
           path: camgrove-*.ipa
 
   draft:
+    if: github.ref_type == 'tag'
     needs: [windows, linux, macos, ios]
     runs-on: ubuntu-latest
     permissions:

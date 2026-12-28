@@ -165,10 +165,8 @@ jobs:
       - run: scripts/build-desktop.sh clippy --locked
       - run: scripts/build-desktop.sh test --locked
       - run: cargo test --workspace --exclude camgrove-desktop --locked
+      # As in the releases, with LTO: it has failed to link only with it.
       - run: scripts/build-desktop.sh --locked && cargo build --release -p camgrove --locked && scripts/package-macos.sh
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       - name: Open it
         run: |
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=15 -t 10 -c:v libx264 -g 30 -pix_fmt yuv420p v.h264

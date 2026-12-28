@@ -11,6 +11,10 @@ fn main() {
         for framework in ["AudioToolbox", "CoreFoundation", "CoreMedia", "CoreServices", "CoreVideo", "VideoToolbox"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
+        // Rust links without the library of clang, and its own `__isPlatformVersionAtLeast` is lost with LTO.
+        let clang =
+            std::process::Command::new("cc").arg("--print-file-name=libclang_rt.osx.a").output().expect("cc is there");
+        println!("cargo:rustc-link-arg={}", String::from_utf8_lossy(&clang.stdout).trim());
     }
     if system == "linux" && linked_in {
         for library in ["va", "va-drm", "drm", "m"] {
