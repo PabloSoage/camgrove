@@ -44,15 +44,22 @@ final class WalkTests: XCTestCase {
         app.launch()
         app.buttons["Add an NVR or a camera"].firstMatch.tap()
         // Its QR, in a picture of the phone.
-        app.buttons["Look for it in a picture"].firstMatch.tap()
-        let picture = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info' OR label BEGINSWITH 'Photo'")).firstMatch
-        XCTAssert(picture.waitForExistence(timeout: 30))
-        sleep(2)
-        shot("0-pictures")
-        picture.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         let address = app.textFields["address"]
-        let read = expectation(for: NSPredicate(format: "value == '95270000ABCDEFGH'"), evaluatedWith: address)
-        wait(for: [read], timeout: 20)
+        let picture = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info' OR label BEGINSWITH 'Photo'")).firstMatch
+        // While the pictures are still being put in their places, another one can be touched.
+        for i in 0..<3 where address.value as? String != "95270000ABCDEFGH" {
+            app.buttons["Look for it in a picture"].firstMatch.tap()
+            XCTAssert(picture.waitForExistence(timeout: 30))
+            sleep(UInt32(3 + 3 * i))
+            shot("0-pictures")
+            picture.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+            let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: picture)
+            _ = XCTWaiter().wait(for: [gone], timeout: 60)
+            let read = expectation(for: NSPredicate(format: "value == '95270000ABCDEFGH'"), evaluatedWith: address)
+            _ = XCTWaiter().wait(for: [read], timeout: 10)
+            shot("0-read-\(i)")
+        }
+        XCTAssertEqual(address.value as? String, "95270000ABCDEFGH")
         shot("0-read")
         address.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)).tap()
         address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))

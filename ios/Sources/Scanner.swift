@@ -20,8 +20,9 @@ struct Scanner: View {
                 guard let new else { return }
                 picture = nil
                 Task {
-                    let data = try? await new.loadTransferable(type: Data.self)
-                    if let text = await Core.run({ data.flatMap(Self.inPicture) }) { found(text) } else { home.say(t("scan_nothing")) }
+                    // One that cannot be opened is not one without a QR.
+                    guard let data = try? await new.loadTransferable(type: Data.self) else { return home.say(t("problem_unknown")) }
+                    if let text = await Core.run({ Self.inPicture(data) }) { found(text) } else { home.say(t("scan_nothing")) }
                 }
             }
     }
