@@ -51,6 +51,9 @@ of the phone, or in a picture.
 
 **A lock** with fingerprint, face or PIN, off by default.
 
+**Updates.** It says when there is a new version, with what is new, and downloads it if it is the file that GitHub published;
+on Android, only if it is signed with the same key. On an iPhone it opens the page of the release.
+
 | | Android 10+ | iOS 16+ | Windows, macOS, Linux | Terminal |
 |---|:-:|:-:|:-:|:-:|
 | Siren, switches, groups | ✓ | ✓ | ✓ | ✓ |
