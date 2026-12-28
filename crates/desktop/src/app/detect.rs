@@ -26,7 +26,7 @@ pub(super) struct Detection {
     /// Whether the pointer takes squares away.
     clearing: bool,
     saving: bool,
-    picture: Option<egui::TextureHandle>,
+    pub(super) picture: Option<egui::TextureHandle>,
 }
 
 impl App {

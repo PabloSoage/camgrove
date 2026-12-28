@@ -12,6 +12,8 @@ publish.workspace = true
 [features]
 # A camera that is not one, for the demo and the tests.
 mock = ["camgrove-baichuan/mock"]
+# To find the QR of a device in a picture.
+scan = ["dep:rqrr"]
 
 [dependencies]
 camgrove-baichuan.workspace = true
@@ -21,6 +23,7 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+rqrr = { version = "0.11", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -28,7 +31,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tracing.workspace = true
 
 [dev-dependencies]
-camgrove-core = { path = ".", features = ["mock"] }
+camgrove-core = { path = ".", features = ["mock", "scan"] }
+qrcode = { version = "0.14", default-features = false }
 serde_json.workspace = true
 
 [lints]

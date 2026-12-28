@@ -134,7 +134,7 @@ struct CamerasTab: View {
     private var modes: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
-                ForEach(home.modes, id: \.self) { m in
+                ForEach(home.modes.keys.sorted(), id: \.self) { m in
                     Button(m) { Task { await home.order("mode", m, done: t("mode_done", m)); await home.refresh() } }
                         .buttonStyle(.bordered)
                 }

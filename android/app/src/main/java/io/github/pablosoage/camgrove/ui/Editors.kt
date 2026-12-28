@@ -238,6 +238,7 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
             all.forEach { s -> SettingLine(s) { set(s, it) } }
         }
     }
+    if (page == "image") HiddenAreas(camera)
     if (page == "more") {
         Extras(camera, here.device)
         Section { Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) }) }

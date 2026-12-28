@@ -166,6 +166,25 @@ extern "system" fn Java_io_github_pablosoage_camgrove_Native_qr(mut env: JNIEnv,
     squares.and_then(|s| env.byte_array_from_slice(&s).ok()).map_or(std::ptr::null_mut(), |a| a.into_raw())
 }
 
+/// The number of a device, or the link of a hub, in the QR of a picture: how light each point is, in rows of `row`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_pablosoage_camgrove_Native_findQr(
+    mut env: JNIEnv,
+    _: JClass,
+    light: JByteArray,
+    width: jint,
+    height: jint,
+    row: jint,
+) -> jstring {
+    let light = env.convert_byte_array(&light).ok();
+    let sizes = (usize::try_from(width).ok(), usize::try_from(height).ok(), usize::try_from(row).ok());
+    let found = match (light, sizes) {
+        (Some(light), (Some(w), Some(h), Some(row))) => camgrove_core::find_qr(&light, w, h, row),
+        _ => None,
+    };
+    give(&mut env, found)
+}
+
 /// The network is another: looks at once whether everything is still there.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_pablosoage_camgrove_Native_retry(_: JNIEnv, _: JClass) {

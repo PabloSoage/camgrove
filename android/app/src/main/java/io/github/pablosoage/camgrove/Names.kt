@@ -15,7 +15,11 @@ object Names {
         "name" to R.string.set_name,
         "show_name" to R.string.set_show_name,
         "show_time" to R.string.set_show_time,
-        "privacy_mask" to R.string.set_privacy_mask,
+        "screen_resolution" to R.string.set_screen_resolution,
+        "screen_dwell" to R.string.set_screen_dwell,
+        "screen_mouse" to R.string.set_screen_mouse,
+        "screen_transparency" to R.string.set_screen_transparency,
+        "screen_mute" to R.string.set_screen_mute,
         "infrared" to R.string.set_infrared,
         "infrared_brightness" to R.string.set_infrared_brightness,
         "status_led" to R.string.set_status_led,
@@ -316,6 +320,7 @@ object Names {
         "clock" -> R.string.section_clock
         "summer" -> R.string.section_summer
         "upkeep" -> R.string.section_upkeep
+        "screen" -> R.string.section_screen
         "login" -> R.string.section_login
         "network" -> R.string.section_network
         "domain" -> R.string.section_domain
@@ -329,6 +334,7 @@ object Names {
         "mail" -> R.string.about_mail
         "summer" -> R.string.about_summer
         "login" -> R.string.about_login
+        "screen" -> R.string.about_screen
         "network" -> R.string.about_network
         "access" -> R.string.about_access
         "domain" -> R.string.about_domain

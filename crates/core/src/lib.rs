@@ -10,6 +10,7 @@ mod meter;
 mod mp4;
 mod relay;
 mod remote;
+mod scan;
 mod store;
 mod tls;
 mod wire;
@@ -18,8 +19,8 @@ pub use api::*;
 pub use camgrove_baichuan as baichuan;
 pub use camgrove_baichuan::settings::{Encoding, Encodings, Health, Kind, Setting, Switch};
 pub use camgrove_baichuan::{
-    Chime, Detector, Disk, Field, Login, MOTION, Media, Moment, Patrol, Plan, Preset, Quality, Recordings, Sizes, Turn,
-    User, UserChange, VideoCodec, Zone, decode_adpcm, is_uid,
+    Area, Chime, Detector, Disk, Field, Hidden, Login, MOTION, Media, Moment, Patrol, Plan, Preset, Quality,
+    Recordings, Sizes, Turn, User, UserChange, VideoCodec, Zone, decode_adpcm, is_uid,
 };
 pub use discover::discover;
 pub use fleet::Fleet;
@@ -28,6 +29,7 @@ pub use mail::Mail;
 pub use meter::{Measured, Meter};
 pub use mp4::Mp4;
 pub use remote::Remote;
+pub use scan::*;
 pub use store::{Config, DeviceConfig, Phone, Store};
 use tokio::sync::{broadcast, mpsc};
 

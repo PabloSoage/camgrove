@@ -260,6 +260,9 @@ impl App {
                     }
                 });
             }
+            if page == "image" {
+                self.hidden(ui, id);
+            }
             if page == "more" {
                 advanced::extras(ui, id, &mut self.about.extras, &mut more);
                 card(ui, |ui| advanced::documents(ui, id, &mut self.about.extras, &mut more));

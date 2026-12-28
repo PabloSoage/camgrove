@@ -10,6 +10,7 @@ typedef void (*CamgroveTake)(void *who, int32_t what, const uint8_t *data, size_
 void camgrove_free(char *text);
 char *camgrove_start(const char *folder, const uint8_t *key);
 char *camgrove_ask(const char *request);
+char *camgrove_in_qr(const char *said);
 char *camgrove_news(void);
 char *camgrove_use_hub(const char *link);
 char *camgrove_hub(void);

@@ -5,8 +5,8 @@ use std::time::Duration;
 use camgrove_baichuan::mock::{Mock, Model, Way};
 use camgrove_baichuan::settings::{Kind, Setting, Switch};
 use camgrove_baichuan::{
-    Camera, Error, Event, Field, Login, Media, Patrol, Plan, Preset, Quality, Recordings, Sizes, Turn, User,
-    UserChange, VideoCodec, cmd,
+    Area, Camera, Error, Event, Field, Hidden, Login, Media, Patrol, Plan, Preset, Quality, Recordings, Sizes, Turn,
+    User, UserChange, VideoCodec, cmd, xml::Element,
 };
 
 async fn camera(model: Model) -> (Mock, Camera) {
@@ -193,6 +193,14 @@ async fn settings_are_shown_as_people_say_them() {
     for part in ["mail.example.org", "587", "<password>secret</password>", "<attachmentType>none</attachmentType>"] {
         assert!(said.contains(part), "{part}: {said}");
     }
+    // The monitor of the recorder: the sizes are those that it says.
+    assert_eq!((is("screen_resolution"), is("screen_dwell")), ("1920×1080".into(), "5 s".into()));
+    let bad = camera.set_device(&[to("screen_resolution", "800×600")]).await;
+    assert!(matches!(bad, Err(Error::Unsupported)));
+    camera.set_device(&[to("screen_resolution", "3840×2160"), to("screen_dwell", "1 min")]).await.unwrap();
+    let said = mock.asked().pop().unwrap().1;
+    let now = "<currentResolution>\n<width>3840</width>\n<height>2160</height>";
+    assert!(said.contains(now) && said.contains("<current>60</current>") && said.contains("<width>1280</width>"));
     camera.set_device(&[to("time_zone", "UTC-3:30")]).await.unwrap();
     assert!(mock.asked().pop().unwrap().1.contains("<timeZone>12600</timeZone>"));
     let before = mock.asked().len();
@@ -531,4 +539,35 @@ async fn a_recorder_says_what_it_has() {
     assert!(matches!(mock.asked().pop(), Some((105, b)) if b.contains("<deviceName>Barn</deviceName>")));
     let again = Camera::connect(&login(&mock, "secret")).await.unwrap();
     assert_eq!(again.device().name, "Barn");
+}
+
+#[tokio::test]
+async fn it_covers_what_it_is_told() {
+    let (mock, camera) = camera(Model { channels: 2, ..Model::default() }).await;
+    let mut hidden = camera.hidden(1).await.unwrap();
+    assert_eq!(hidden, Hidden { on: false, most: 4, areas: Vec::new() });
+    camera.set_hidden(1, &hidden).await.unwrap();
+    assert!(mock.asked().is_empty(), "nothing is written if it is already so");
+    hidden.on = true;
+    hidden.areas = vec![Area { x: 0, y: 0, width: 250, height: 500 }, Area { x: 900, y: 700, width: 100, height: 300 }];
+    camera.set_hidden(1, &hidden).await.unwrap();
+    assert_eq!(camera.hidden(1).await.unwrap(), hidden);
+    assert_eq!(camera.hidden(0).await.unwrap().areas, []);
+    // As the official app writes it: the size of the whole picture is in every number.
+    let (number, body) = mock.asked().pop().unwrap();
+    assert_eq!(number, 53);
+    let list = Element::parse(&body).unwrap();
+    let all = list.all("ShelterList")[0].children.clone();
+    assert_eq!(all.iter().map(|a| a.get("enable").unwrap()).collect::<Vec<_>>(), ["1", "1", "0", "0"]);
+    assert_eq!(all[1].number("topLeftX"), Some(900 << 16 | 1000));
+    assert_eq!(all[1].number("height"), Some(300 << 16 | 1000));
+    assert!(all[2].find("width").is_none());
+    // What is out of the picture, or too many.
+    for areas in [vec![Area { x: 900, y: 0, width: 101, height: 10 }], vec![Area::default()], vec![hidden.areas[0]; 5]]
+    {
+        assert!(matches!(camera.set_hidden(1, &Hidden { areas, ..hidden.clone() }).await, Err(Error::Unsupported)));
+    }
+    hidden.areas.clear();
+    camera.set_hidden(1, &hidden).await.unwrap();
+    assert_eq!(camera.hidden(1).await.unwrap(), hidden);
 }

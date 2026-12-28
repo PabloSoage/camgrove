@@ -50,6 +50,12 @@ pub fn tidy_host(written: &str) -> String {
     }
 }
 
+/// The number of a device in what its QR says, which each model writes in its own way.
+pub fn uid_in(text: &str) -> Option<String> {
+    let words = text.split(|c: char| !c.is_ascii_alphanumeric()).map(tidy_host);
+    words.filter(|w| is_uid(w)).max_by_key(|w| w.starts_with("952"))
+}
+
 fn address(of: &Element, name: &str) -> Option<SocketAddr> {
     let e = of.find(name)?;
     let (ip, port) = (e.number::<Ipv4Addr>("ip")?, e.number::<u16>("port")?);

@@ -102,6 +102,21 @@ enum What {
         #[arg(long)]
         second: bool,
     },
+    /// The parts of the picture that a camera covers, so that nobody sees them, or cover others.
+    Hidden {
+        /// The camera.
+        camera: CameraId,
+        /// Those that it has to cover, and no others: from the left, from the top, width and height, in hundredths
+        /// of the picture, as in `0,0,25,50`.
+        #[arg(value_parser = area)]
+        areas: Vec<Area>,
+        /// Cover nothing, without forgetting them.
+        #[arg(long)]
+        off: bool,
+        /// Forget them.
+        #[arg(long, conflicts_with = "areas")]
+        none: bool,
+    },
     /// Record now in the card or disk of the camera, whatever its schedule says.
     Record {
         /// The camera.
@@ -549,6 +564,23 @@ async fn run(cli: Cli) -> Result {
                 }
             }
         }
+        What::Hidden { camera, areas, off, none } => {
+            let Response::Hidden(mut hidden) = ask(&home, Request::Hidden(camera.clone())).await? else {
+                return Ok(());
+            };
+            if off || none || !areas.is_empty() {
+                hidden.on = !off && !none;
+                if none || !areas.is_empty() {
+                    hidden.areas = areas;
+                }
+                ask(&home, Request::SetHidden(camera, hidden.clone())).await?;
+            }
+            println!("{}, {} of {}", if hidden.on { "covered" } else { "in sight" }, hidden.areas.len(), hidden.most);
+            for a in hidden.areas {
+                let [x, y, w, h] = [a.x, a.y, a.width, a.height].map(|n| f32::from(n) / 10.0);
+                println!("  {x},{y},{w},{h}");
+            }
+        }
         What::Plans { camera } => {
             if let Response::Plans(all) = ask(&home, Request::Plans(camera)).await? {
                 for p in all {
@@ -753,4 +785,13 @@ async fn demo(what: What) -> Result {
             _ = tokio::signal::ctrl_c() => return Ok(()),
         }
     }
+}
+
+/// Four hundredths of the picture.
+fn area(text: &str) -> std::result::Result<Area, String> {
+    let all: Vec<f32> =
+        text.split(',').filter_map(|n| n.trim().parse().ok()).filter(|n| (0.0..=100.0).contains(n)).collect();
+    let [x, y, width, height] = all[..] else { return Err("it is four hundredths, as in 0,0,25,50".into()) };
+    let [x, y, width, height] = [x, y, width, height].map(|n| (n * 10.0).round() as u16);
+    Ok(Area { x, y, width, height })
 }

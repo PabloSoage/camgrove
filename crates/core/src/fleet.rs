@@ -324,6 +324,11 @@ impl Fleet {
                 self.camera(&id).await?.set_detector(id.channel, &to).await?;
                 Response::Ok
             }
+            Request::Hidden(id) => Response::Hidden(self.camera(&id).await?.hidden(id.channel).await?),
+            Request::SetHidden(id, to) => {
+                self.camera(&id).await?.set_hidden(id.channel, &to).await?;
+                Response::Ok
+            }
             Request::Plans(id) => Response::Plans(self.camera(&id).await?.plans(id.channel).await?),
             Request::SetPlan(id, plan) => {
                 self.camera(&id).await?.set_plan(id.channel, &plan).await?;

@@ -238,6 +238,8 @@ enum Allowed {
     Gated(&'static [&'static str]),
     /// What an e-mail carries.
     Content,
+    /// The size of a picture, among those that the document has.
+    Size,
 }
 
 #[derive(Clone, Copy)]
@@ -262,8 +264,8 @@ macro_rules! known {
 }
 
 use Allowed::{
-    Address, Backwards, Choice, Clock, Content, Gated, Long, Named, Number, OnOff, Place, Range, Secret, Text, Words,
-    Zone,
+    Address, Backwards, Choice, Clock, Content, Gated, Long, Named, Number, OnOff, Place, Range, Secret, Size, Text,
+    Words, Zone,
 };
 
 const AUTO_OR_NOT: Allowed = Choice(&["auto", "manual"]);
@@ -284,7 +286,6 @@ const KNOWN: &[Known] = known! {
             Named(&[("50hz", "50 Hz"), ("60hz", "60 Hz"), ("outdoor", "outdoor"), ("off", "off")]);
         "less_noise": 26, 25, "nr3d/enable", OnOff;
         "hdr": 26, 25, "hdrSwitch", OnOff;
-        "privacy_mask": 52, 53, "Shelter/enable", OnOff;
     }
     "exposure" {
         "exposure": 26, 25, "Exposure/mode", Choice(&["auto", "lownoise", "anti-smearing", "manual"]);
@@ -450,6 +451,15 @@ const OF_DEVICE: &[Known] = known! {
         "restart_hour": 101, 100, "AutoReboot", Clock("hour", "minute");
         "update_by_itself": 195, 196, "AutoUpdate/enable", OnOff;
     }
+    "screen" {
+        "screen_resolution": 91, 92, "resolutionTable", Size;
+        "screen_dwell": 91, 92, "dwellTable/current", Named(&[
+            ("5", "5 s"), ("10", "10 s"), ("20", "20 s"), ("60", "1 min"), ("120", "2 min"), ("300", "5 min"),
+        ]);
+        "screen_mouse": 91, 92, "mousesense/current", Range(0, 4);
+        "screen_transparency": 91, 92, "transparency/current", Range(0, 100);
+        "screen_mute": 91, 92, "DisplayOutput/mute", OnOff;
+    }
     "login" {
         "login_lock": 104, 105, "loginLock", OnOff;
         "login_tries": 104, 105, "allowedTimes", Range(3, 10);
@@ -509,7 +519,7 @@ fn page(section: &str) -> &'static str {
         "light" | "sound" => "light",
         "recording" | "battery" => "recording",
         "mail" | "push" | "ftp_server" => "notices",
-        "clock" | "summer" | "upkeep" => "clock",
+        "clock" | "summer" | "upkeep" | "screen" => "clock",
         "network" | "access" | "domain" | "login" => "network",
         _ => "alerts",
     }
@@ -564,6 +574,10 @@ fn zone(minutes: i32) -> String {
     }
 }
 
+fn size(of: &Element) -> Option<String> {
+    Some(format!("{}×{}", of.number::<u16>("width")?, of.number::<u16>("height")?))
+}
+
 /// Every half hour, which is what is needed, and the one there is.
 fn half_hours() -> Vec<String> {
     (0..48).map(|n| format!("{:02}:{:02}", n / 2, n % 2 * 30)).collect()
@@ -608,6 +622,7 @@ impl Known {
                 let known = CONTENTS.iter().find(|(_, _, k, t)| *k == kind && (*t == text || kind != "picture"));
                 known.map_or(kind, |(name, ..)| name).to_owned()
             }
+            Size => size(place.find("currentResolution")?)?,
             Secret => String::new(),
             Text | Long | Address => text.to_owned(),
             _ if text.is_empty() => return None,
@@ -652,6 +667,7 @@ impl Known {
             Place => names(&PLACES.map(|p| p.0)),
             Gated(ways) => names(&[&["off"], ways].concat()),
             Content => names(&CONTENTS.map(|c| c.0)),
+            Size => list(place.all("resolution").into_iter().filter_map(size).collect()),
             Number(from, to) => Kind::Number(from, to),
             Secret => Kind::Secret,
             Text | Long | Address => Kind::Text,
@@ -707,6 +723,10 @@ impl Known {
                 let Some((_, some, kind, text)) = CONTENTS.iter().find(|c| c.0 == value) else { return false };
                 place.set("textType", text);
                 return put(place, &[("attachment", some), ("attachmentType", kind)]);
+            }
+            Size => {
+                let Some((w, h)) = value.split_once('×') else { return false };
+                return place.find_mut("currentResolution").is_some_and(|now| put(now, &[("width", w), ("height", h)]));
             }
             Secret if value.is_empty() => return true,
             _ => value.to_owned(),

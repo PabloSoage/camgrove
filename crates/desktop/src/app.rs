@@ -3,6 +3,7 @@
 mod detect;
 mod device;
 mod frame;
+mod hidden;
 mod past;
 mod set;
 mod watch;
@@ -71,6 +72,7 @@ struct About {
     extras: Extras,
     looking: bool,
     detection: detect::Detection,
+    covered: hidden::Covered,
     machine: device::Machine,
 }
 
@@ -521,6 +523,8 @@ impl App {
         if !self.info.devices.iter().any(|d| d.id == c.device && d.recorder) {
             self.look_machine(&c.device);
         }
+        self.look_hidden(&c);
+        self.look_picture(&c);
         self.fetch(Request::Chimes(c.clone()), |app, r| {
             if let Response::Chimes(x) = r {
                 app.about.extras.chimes = x;

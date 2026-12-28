@@ -98,6 +98,16 @@ pub unsafe extern "C" fn camgrove_start(folder: *const c_char, key: *const u8) -
     }
 }
 
+/// The number of a device, or the link of a hub, in the text of a QR. Null if it is of something else.
+///
+/// # Safety
+/// `said` is a text that ends in zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn camgrove_in_qr(said: *const c_char) -> *mut c_char {
+    // SAFETY: what is asked above.
+    give(unsafe { text(said) }.and_then(|s| camgrove_core::in_qr(&s)))
+}
+
 /// Asks for something and waits: never from the thread of the screen.
 ///
 /// # Safety

@@ -12,6 +12,7 @@ mod detection;
 mod documents;
 mod far;
 pub mod frame;
+mod hidden;
 pub mod media;
 #[cfg(feature = "mock")]
 pub mod mock;
@@ -28,7 +29,8 @@ pub use adpcm::decode_adpcm;
 pub use client::{Camera, Device, Event, Live, Login, Quality};
 pub use detection::{Channel, Detector, Disk, MOTION, Plan, Sizes, Zone};
 pub use documents::{Chime, Field};
-pub use far::{is_uid, tidy_host};
+pub use far::{is_uid, tidy_host, uid_in};
+pub use hidden::{Area, Hidden};
 pub use media::{Media, VideoCodec};
 pub use more::{Patrol, User, UserChange};
 pub use ptz::{Preset, Turn};

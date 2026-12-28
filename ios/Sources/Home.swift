@@ -58,7 +58,9 @@ final class Home: ObservableObject {
     @Published var cameras: [Camera] = []
     @Published var groups: [String: [String]] = [:]
     @Published var leftOut: [String: [String]] = [:]
-    @Published var modes: [String] = []
+    /// The steps of each one.
+    @Published var modes: [String: [Json]] = [:]
+    @Published var guards: [Guard] = []
     @Published var mail = false
     @Published var switches: [String: [String: Bool]] = [:]
     /// What each recorder lets its cameras do, whatever each of them says.
@@ -137,7 +139,8 @@ final class Home: ObservableObject {
             }
             groups = o["groups"] as? [String: [String]] ?? [:]
             leftOut = o["left_out"] as? [String: [String]] ?? [:]
-            modes = (o["modes"] as? Json ?? [:]).keys.sorted()
+            modes = o["modes"] as? [String: [Json]] ?? [:]
+            guards = (o["guards"] as? [Json] ?? []).compactMap(Guard.init)
             mail = o["mail"] as? Bool ?? false
         }
         if case let on = await Core.ask("switches", "all"), on.kind == "switches" {

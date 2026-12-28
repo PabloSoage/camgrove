@@ -116,6 +116,21 @@ impl Trial {
         self.window.step();
     }
 
+    /// Waits for the camera to be told to cover this many parts of the picture.
+    #[track_caller]
+    fn covers(&mut self, many: usize) {
+        let start = Instant::now();
+        let now = |mock: &Mock| {
+            let all = mock.asked();
+            all.iter().rfind(|(c, _)| *c == 53).map(|(_, b)| b.matches("<topLeftX>").count())
+        };
+        while now(&self.mock) != Some(many) {
+            assert!(start.elapsed() < Duration::from_secs(15), "it covers {:?}", now(&self.mock));
+            std::thread::sleep(Duration::from_millis(20));
+            self.window.step();
+        }
+    }
+
     /// Waits for the camera to be told something.
     #[track_caller]
     fn told(&mut self, what: &str) {
@@ -316,4 +331,50 @@ fn a_recorder_is_managed_in_its_page() {
     // The first one with that name is the place at the left.
     trial.window.query_all_by_label(t("all_cameras")).last().unwrap().click_accesskit();
     trial.until(|w| w.query_by_label(t("copied")).is_some());
+}
+
+#[test]
+fn a_part_of_the_picture_is_covered() {
+    let mut trial = Trial::with_camera("covered");
+    trial.press("Mock");
+    trial.until(|w| w.query_all_by_label(t("settings")).count() > 1);
+    trial.window.query_all_by_label(t("settings")).last().unwrap().click_accesskit();
+    trial.press(&word("page", "image"));
+    let picture = |w: &Harness<'static, App>| {
+        let all = w.query_all_by_label(t("hidden_areas"));
+        all.filter(|n| n.accesskit_node().role() == Role::Image).map(|n| n.rect()).next_back()
+    };
+    trial.until(|w| picture(w).is_some());
+    // What comes above it moves it.
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(20));
+        trial.window.step();
+    }
+    let rect = picture(&trial.window).unwrap();
+    let at = |x: f32, y: f32| rect.min + eframe::egui::vec2(x, y) * rect.size();
+    let told = |trial: &Trial| trial.mock.asked().iter().filter(|(c, _)| *c == 53).map(|(_, b)| b.clone()).next_back();
+    trial.window.drag_at(at(0.5, 0.5));
+    trial.window.step();
+    for x in [0.6, 0.7, 0.75] {
+        trial.window.hover_at(at(x, 1.0));
+        trial.window.step();
+    }
+    assert_eq!(told(&trial), None, "nothing is sent while it is drawn");
+    trial.window.drop_at(at(0.75, 1.0));
+    trial.covers(1);
+    let said = told(&trial).unwrap();
+    let left = said.split("<topLeftX>").nth(1).and_then(|s| s.split('<').next()?.parse::<u32>().ok()).unwrap();
+    assert!((499..=501).contains(&(left >> 16)) && left & 0xffff == 1000, "{said}");
+    // With a click it is in sight again.
+    trial.window.hover_at(at(0.6, 0.8));
+    trial.window.step();
+    trial.window.drag_at(at(0.6, 0.8));
+    trial.window.drop_at(at(0.6, 0.8));
+    trial.covers(0);
+    trial.press(t("as_it_was"));
+    let start = Instant::now();
+    while told(&trial).is_some_and(|s| s.contains("<enable>1</enable>")) {
+        assert!(start.elapsed() < Duration::from_secs(15), "it is not as it was");
+        trial.window.step();
+    }
 }

@@ -628,4 +628,22 @@
     <string name="unsaved">Hay cambios sin guardar</string>
     <string name="change_network">Cambiar la red</string>
     <string name="quality_detail">La fluida llega antes por internet. Al guardar siempre es la máxima.</string>
+    <string name="hidden_areas">Zonas ocultas</string>
+    <string name="hidden_areas_about">Lo que se tapa no lo ve nadie, ni en directo ni grabado. Arrastra sobre la imagen para tapar una parte, y toca una tapada para volver a verla.</string>
+    <string name="hidden_areas_count">%1$s de %2$s</string>
+    <string name="hidden_areas_turn">Esta cámara gira y guarda cada zona con el sitio al que miraba: se dibujan en la app de Reolink.</string>
+    <string name="remove_all">Quitar todas</string>
+    <string name="cover">Tapar una parte</string>
+    <string name="scan_qr">Escanear su QR</string>
+    <string name="scan_about">Apunta al QR de su pegatina, o al que enseña la app de Reolink al compartirlo</string>
+    <string name="scan_photo">Buscarlo en una imagen</string>
+    <string name="scan_nothing">Ahí no hay un QR de una cámara, un grabador o una central</string>
+    <string name="scan_denied">Sin el permiso de la cámara solo se puede buscar en una imagen</string>
+    <string name="section_screen">Monitor del grabador</string>
+    <string name="about_screen">Cómo se ve en el monitor o la televisión que tiene enchufada</string>
+    <string name="set_screen_resolution">Resolución</string>
+    <string name="set_screen_dwell">Siguiente cámara tras</string>
+    <string name="set_screen_mouse">Velocidad del ratón</string>
+    <string name="set_screen_transparency">Transparencia de los menús</string>
+    <string name="set_screen_mute">Sin sonido</string>
 </resources>

@@ -29,6 +29,7 @@ targets:
           - CFBundleURLName: io.github.pablosoage.camgrove
             CFBundleURLSchemes: [camgrove]
         NSLocalNetworkUsageDescription: To reach your cameras, which are in this network.
+        NSCameraUsageDescription: To read the QR of a camera, an NVR or a hub, when you press the button.
         NSMicrophoneUsageDescription: To talk through a camera when you press the button.
         NSPhotoLibraryAddUsageDescription: To leave in your library the photos and videos that you save.
         NSFaceIDUsageDescription: To ask that it is you before opening, if you turn it on.

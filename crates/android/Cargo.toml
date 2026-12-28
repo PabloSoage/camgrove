@@ -14,7 +14,7 @@ name = "camgrove"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-camgrove-core.workspace = true
+camgrove-core = { workspace = true, features = ["scan"] }
 # The versions that share their JNI types.
 jni = "0.21"
 ndk = { version = "0.9", default-features = false, features = ["audio", "media", "api-level-29"] }

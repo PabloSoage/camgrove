@@ -338,6 +338,8 @@ impl State {
                 "Ddns",
                 "<enable>0</enable><ddnsType>no-ip</ddnsType><ddnsName></ddnsName><userName></userName><password></password>",
             ),
+            // As a real one: with nothing in the list.
+            52 => xml::body("Shelter", &format!("<channelId>{channel}</channelId><enable>0</enable><shelterList/>")),
             54 => xml::body(
                 "RecordCfg",
                 "<cycle>1</cycle><recordDelayTime>60</recordDelayTime><preRecordTime>10</preRecordTime>\
@@ -355,6 +357,22 @@ impl State {
                  <mac>02:00:00:00:00:01</mac><gateway>10.0.0.1</gateway></Ip>\
                  <Dns><dns1>10.0.0.1</dns1><dns2></dns2></Dns></body>",
             ),
+            91 if recorder => {
+                let size = |(w, h)| format!("<width>{w}</width><height>{h}</height>");
+                let all: String = [(1280, 720), (1920, 1080), (3840, 2160)]
+                    .map(|s| format!("<resolution>{}</resolution>", size(s)))
+                    .concat();
+                xml::body(
+                    "DisplayOutput",
+                    &format!(
+                        "<resolutionTable><currentResolution>{}</currentResolution><resolutionList>{all}</resolutionList>\
+                         </resolutionTable><transparency><max>100</max><min>0</min><current>100</current></transparency>\
+                         <mousesense><max>4</max><min>0</min><current>0</current></mousesense>\
+                         <dwellTable><current>5</current></dwellTable><mute>1</mute>",
+                        size((1920, 1080))
+                    ),
+                )
+            }
             97 => xml::body("Upnp", "<enable>0</enable>"),
             101 => xml::body(
                 "AutoReboot",
@@ -823,6 +841,7 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                         25 | 45 | 47 | 209 | 265 | 309 | 311 | 313 | 315 | 317 => {
                             Some(cmd ^ if cmd == 25 { 3 } else { 1 })
                         }
+                        92 => Some(91),
                         100 => Some(101),
                         343 => Some(of_kind(&body)),
                         cmd::FORMAT | cmd::TRY_EMAIL => None,

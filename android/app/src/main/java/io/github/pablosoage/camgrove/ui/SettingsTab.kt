@@ -312,6 +312,14 @@ fun AddCameraScreen() = Page(stringResource(R.string.add_camera)) {
         if (all != null) TextButton({ again++ }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.search_again)) }
     }
     val wide = Modifier.fillMaxWidth()
+    Scanner { found ->
+        // The link of a hub goes where all of them do.
+        if (found.startsWith("camgrove://")) {
+            context.startActivity(Intent(Intent.ACTION_VIEW, found.toUri()).setPackage(context.packageName))
+        } else {
+            host = found
+        }
+    }
     OutlinedTextField(host, { host = it.trim() }, wide, label = { Text(stringResource(R.string.address)) }, singleLine = true)
     OutlinedTextField(user, { user = it }, wide, label = { Text(stringResource(R.string.user)) }, singleLine = true)
     OutlinedTextField(
@@ -350,6 +358,7 @@ fun HubScreen() = Page(stringResource(R.string.hub)) {
     var link by remember { mutableStateOf("") }
     var stopping by remember { mutableStateOf(false) }
     if (hub == null) {
+        Scanner { if (it.startsWith("camgrove://")) link = it else context.say(R.string.scan_nothing) }
         OutlinedTextField(link, { link = it.trim() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.hub_link)) })
         Button({ Home.scope.launch { useHub(context, link) } }, Modifier.fillMaxWidth(), enabled = link.startsWith("camgrove://")) {
             Text(stringResource(R.string.use_a_hub))

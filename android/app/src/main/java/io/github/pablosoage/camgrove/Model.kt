@@ -1,5 +1,6 @@
 package io.github.pablosoage.camgrove
 
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -211,6 +212,35 @@ data class Encoding(
             o.getInt("width"), o.getInt("height"), o.getInt("fps"), o.getInt("kbps"), o.getString("codec"),
             o.getBoolean("audio"),
         )
+    }
+}
+
+/** A part of the picture, in thousandths of its width and of its height. */
+data class Area(val x: Int, val y: Int, val width: Int, val height: Int) {
+    /** Something smaller is a finger that moved a little. */
+    val isSeen: Boolean get() = width >= 30 && height >= 30
+
+    fun json(): JSONObject = JSONObject().put("x", x).put("y", y).put("width", width).put("height", height)
+
+    companion object {
+        fun parse(o: JSONObject) = Area(o.getInt("x"), o.getInt("y"), o.getInt("width"), o.getInt("height"))
+
+        /** From one corner to the other, whichever they are, in parts of the picture. */
+        fun between(x1: Float, y1: Float, x2: Float, y2: Float): Area {
+            fun part(n: Float) = (n.coerceIn(0f, 1f) * 1000).roundToInt()
+            val (left, right) = listOf(part(x1), part(x2)).sorted()
+            val (top, bottom) = listOf(part(y1), part(y2)).sorted()
+            return Area(left, top, right - left, bottom - top)
+        }
+    }
+}
+
+/** What a camera covers of its picture. */
+data class Hidden(val on: Boolean, val most: Int, val areas: List<Area>) {
+    fun json(): JSONObject = JSONObject().put("on", on).put("most", most).put("areas", JSONArray(areas.map { it.json() }))
+
+    companion object {
+        fun parse(o: JSONObject) = Hidden(o.getBoolean("on"), o.getInt("most"), o.getJSONArray("areas").objects().map(Area::parse))
     }
 }
 

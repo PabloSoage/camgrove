@@ -43,6 +43,19 @@ final class WalkTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
         app.buttons["Add an NVR or a camera"].firstMatch.tap()
+        // Its QR, in a picture of the phone.
+        app.buttons["Look for it in a picture"].firstMatch.tap()
+        let picture = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info' OR label BEGINSWITH 'Photo'")).firstMatch
+        XCTAssert(picture.waitForExistence(timeout: 30))
+        sleep(2)
+        shot("0-pictures")
+        picture.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        let address = app.textFields["address"]
+        let read = expectation(for: NSPredicate(format: "value == '95270000ABCDEFGH'"), evaluatedWith: address)
+        wait(for: [read], timeout: 20)
+        shot("0-read")
+        address.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)).tap()
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
         type("127.0.0.1:9310", in: app.textFields["address"])
         type("secret", in: app.secureTextFields["password"])
         shot("1-add")
@@ -82,6 +95,19 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.staticTexts["Quality of the recordings"].firstMatch.waitForExistence(timeout: 20))
         XCTAssert(app.staticTexts["Brightness"].firstMatch.waitForExistence(timeout: 20))
         shot("5b-picture")
+        let hidden = app.descendants(matching: .any)["hidden"].firstMatch
+        for _ in 0..<8 where !(hidden.exists && hidden.isHittable) { app.swipeUp() }
+        app.swipeUp()
+        let cover = app.switches["Cover a part"].firstMatch
+        XCTAssert(cover.waitForExistence(timeout: 10))
+        // Its middle is the name, which does not turn it.
+        cover.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5)).tap()
+        hidden.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: 0.2))
+            .press(forDuration: 0.1, thenDragTo: hidden.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.7)))
+        XCTAssert(app.staticTexts["1 of 4"].waitForExistence(timeout: 10))
+        shot("5c-hidden")
+        hidden.coordinate(withNormalizedOffset: .init(dx: 0.7, dy: 0.4)).tap()
+        XCTAssert(app.staticTexts["0 of 4"].waitForExistence(timeout: 10))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
@@ -139,6 +165,7 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.textFields["Server (SMTP)"].firstMatch.waitForExistence(timeout: 20))
         shot("8c2-mail")
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        rules()
         open(tab: "Cameras")
         XCTAssert(card.waitForExistence(timeout: 10))
         card.tap()
@@ -158,5 +185,42 @@ final class WalkTests: XCTestCase {
         sleep(1)
         shot("8e-detection")
         XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// What is not in sight yet, further down.
+    private func reach(_ one: XCUIElement) {
+        for _ in 0..<8 where !(one.exists && one.isHittable) { app.swipeUp() }
+        XCTAssert(one.exists && one.isHittable, "\(one) is not there")
+    }
+
+    /// A mode and a guard, made and taken away.
+    private func rules() {
+        for (new, name) in [("New mode", "Night"), ("New guard", "Yard at night")] {
+            let button = app.buttons[new].firstMatch
+            reach(button)
+            button.tap()
+            type(name + "\n", in: app.textFields["name"])
+            if new == "New mode" {
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'E-mail alerts'")).firstMatch.tap()
+                app.buttons["Turn on"].firstMatch.tap()
+            }
+            shot("8f-\(name.prefix(5))")
+            let save = app.buttons["save"]
+            reach(save)
+            save.tap()
+            let made = app.buttons[name].firstMatch
+            XCTAssert(made.waitForExistence(timeout: 15), "\(name) is not kept")
+        }
+        shot("8g-rules")
+        let made = app.buttons["Yard at night"].firstMatch
+        reach(made)
+        made.tap()
+        let remove = app.buttons["Remove"].firstMatch
+        reach(remove)
+        shot("8h-guard")
+        remove.tap()
+        app.alerts.buttons["Remove"].tap()
+        XCTAssert(app.buttons["New guard"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(made.exists)
     }
 }

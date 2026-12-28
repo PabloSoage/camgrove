@@ -6,7 +6,8 @@ use std::str::FromStr;
 
 use camgrove_baichuan::settings::{Encoding, Encodings, Health, Setting, Switch};
 use camgrove_baichuan::{
-    Chime, Detector, Disk, Error, Field, Login, Patrol, Plan, Preset, Quality, Recordings, Turn, User, UserChange,
+    Chime, Detector, Disk, Error, Field, Hidden, Login, Patrol, Plan, Preset, Quality, Recordings, Turn, User,
+    UserChange,
 };
 use serde::{Deserialize, Serialize};
 
@@ -330,6 +331,10 @@ pub enum Request {
     Detectors(CameraId),
     /// Changes how it looks for one thing.
     SetDetector(CameraId, Detector),
+    /// The parts of the picture that a camera covers. Answers [`Response::Hidden`].
+    Hidden(CameraId),
+    /// Has it cover these and no others.
+    SetHidden(CameraId, Hidden),
     /// When it records, warns and sounds. Answers [`Response::Plans`].
     Plans(CameraId),
     /// Changes one of those.
@@ -409,6 +414,8 @@ pub enum Response {
     SecondLens(bool),
     /// How a camera looks for each thing.
     Detectors(Vec<Detector>),
+    /// What a camera covers.
+    Hidden(Hidden),
     /// When it does something about each.
     Plans(Vec<Plan>),
     /// The disks.

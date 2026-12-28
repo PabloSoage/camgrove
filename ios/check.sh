@@ -13,6 +13,7 @@ xcodebuild build-for-testing "${where[@]}" -configuration Debug >"$out/build.log
 
 xcrun simctl boot "$device" || true
 xcrun simctl bootstatus "$device" -b
+xcrun simctl addmedia "$device" UITests/qr.png
 # The simulator is in the same network as the Mac.
 ../target/debug/camgrove demo --port 9310 --alert-every 10 ${DEMO:-} >"$out/demo.txt" 2>&1 &
 demo=$!

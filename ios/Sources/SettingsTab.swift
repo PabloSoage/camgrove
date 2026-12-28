@@ -34,6 +34,24 @@ struct SettingsTab: View {
                 NavigationLink(t(home.devices.isEmpty ? "add_camera" : "add_another")) { AddCamera() }
                 NavigationLink(t("groups")) { GroupsScreen() }
             }
+            Section(t("modes")) {
+                ForEach(home.modes.keys.sorted(), id: \.self) { m in NavigationLink(m) { ModeScreen(old: m) } }
+                NavigationLink(t("new_mode")) { ModeScreen(old: nil) }
+            }
+            Section {
+                ForEach(home.guards, id: \.name) { g in
+                    HStack {
+                        NavigationLink(g.name) { GuardScreen(old: g.name) }
+                        Toggle(g.name, isOn: .init(get: { g.on }, set: { on in
+                            var new = g
+                            new.on = on
+                            Task { [new] in await home.order("set_guard", new.json); await home.refresh() }
+                        }))
+                        .labelsHidden()
+                    }
+                }
+                NavigationLink(t("new_guard")) { GuardScreen(old: nil) }
+            } header: { Text(t("guards")) } footer: { Text(t("guards_detail")) }
             Section(t("hub")) { NavigationLink(home.hub ?? t("hub_none")) { HubScreen() } }
             Section {
                 Button(t("allow_notifications")) {
@@ -71,6 +89,7 @@ struct AddCamera: View {
     @State private var user = "admin"
     @State private var password = ""
     @State private var adding = false
+    @Environment(\.openURL) private var open
 
     var body: some View {
         Form {
@@ -90,6 +109,12 @@ struct AddCamera: View {
                     Button(t("search_again")) { Task { await search() } }
                 } else {
                     HStack { Text(t("searching")); Spacer(); ProgressView() }
+                }
+            }
+            Section {
+                Scanner { text in
+                    // The link of a hub goes where all of them do.
+                    if text.hasPrefix("camgrove://"), let link = URL(string: text) { open(link) } else { host = text }
                 }
             }
             Section {
@@ -139,6 +164,7 @@ struct HubScreen: View {
                     Text(t("hub_leave_detail")).font(.caption)
                 }
             } else {
+                Scanner { text in if text.hasPrefix("camgrove://") { link = text } else { home.say(t("scan_nothing")) } }
                 SecureField(t("hub_link"), text: $link)
                 Button(t("use_a_hub")) { Task { await home.use(hub: link.trimmingCharacters(in: .whitespacesAndNewlines)) } }
                     .disabled(!link.contains("camgrove://"))
@@ -237,6 +263,7 @@ struct CameraSettings: View {
                     Task { await home.order("set", camera.id, s.id, s.value) }
                 }
             }
+            if page == "image" { HiddenAreas(camera: camera) }
             if page == "general", home.mail {
                 Button(t("mail_here")) { ask("mail_here", "mail_here_detail") { await home.order("mail_here", camera.id, done: t("done")) } }
             }

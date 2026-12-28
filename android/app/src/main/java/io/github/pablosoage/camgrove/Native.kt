@@ -27,6 +27,9 @@ object Native {
     /** The dark squares of a QR, in rows of the side of the square, as 1. */
     @JvmStatic external fun qr(text: String): ByteArray?
 
+    /** The number of a device or the link of a hub, in the QR of a picture: how light each point is, in rows of [row] bytes. */
+    @JvmStatic external fun findQr(light: ByteArray, width: Int, height: Int, row: Int): String?
+
     /** What there is now, or a recording if [times] is `from/to`. [second]: of the other lens. Without [surface], only the sound. */
     @JvmStatic external fun open(
         camera: String, times: String?, main: Boolean, second: Boolean, surface: Surface?, sound: Boolean,
