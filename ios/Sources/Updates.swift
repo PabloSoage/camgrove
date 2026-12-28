@@ -98,6 +98,7 @@ struct UpdateSheet: View {
                 .navigationTitle(t("update_title", new.version)).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("later")) { dismiss() } } }
         }
+        .tint(.leaf)
     }
 }
 

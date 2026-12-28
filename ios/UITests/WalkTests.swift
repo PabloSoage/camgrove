@@ -37,6 +37,21 @@ final class WalkTests: XCTestCase {
         XCTFail("\(name) does not open")
     }
 
+    /// A lost touch is given again, but not before asking the camera: if it had changed, the app was not saying so.
+    private func turn(_ one: XCUIElement, to value: String) {
+        func says(within seconds: TimeInterval) -> Bool {
+            let there = expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: one)
+            return XCTWaiter().wait(for: [there], timeout: seconds) == .completed
+        }
+        for _ in 0..<3 {
+            one.tap()
+            if says(within: 15) { return }
+            app.swipeDown()
+            if says(within: 8) { return XCTFail("\(one) had changed, and it was not seen") }
+        }
+        XCTFail("\(one) does not change to \(value)")
+    }
+
     func testTheCamerasOfADemo() {
         // To see all that is wrong at once.
         continueAfterFailure = true
@@ -145,9 +160,7 @@ final class WalkTests: XCTestCase {
 
         let email = app.switches["E-mail alerts"].firstMatch
         XCTAssert(email.waitForExistence(timeout: 10))
-        email.tap()
-        let on = expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: email)
-        wait(for: [on], timeout: 20)
+        for to in ["1", "0", "1"] { turn(email, to: to) }
         shot("6b-email")
 
         open(tab: "Alerts")
@@ -218,7 +231,6 @@ final class WalkTests: XCTestCase {
         XCTAssert(one.exists && one.isHittable, "\(one) is not there")
     }
 
-    /// A mode and a guard, made and taken away.
     func testANewVersionIsSaid() {
         app.launchArguments = ["-AppleLanguages", "(en)", "-sample_update", "9.0.0"]
         app.launch()
@@ -235,6 +247,7 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.navigationBars["Update: 9.0.0"].waitForExistence(timeout: 10))
     }
 
+    /// A mode and a guard, made and taken away.
     private func rules() {
         for (new, name) in [("New mode", "Night"), ("New guard", "Yard at night")] {
             let button = app.buttons[new].firstMatch
