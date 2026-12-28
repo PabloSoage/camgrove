@@ -193,26 +193,10 @@ struct CameraSettings: View {
     @EnvironmentObject private var home: Home
     @Environment(\.dismiss) private var dismiss
     @State private var settings: [Setting]?
+    @State private var page = "general"
+    @StateObject private var care = Care()
     @State private var health: Json = [:]
     @State private var asking: Question?
-
-    struct Setting: Identifiable {
-        let id, section, kind: String
-        let range: ClosedRange<Double>
-        let choices: [String]
-        var value: String
-
-        init?(_ o: Json) {
-            guard let id = o["id"] as? String, let section = o["section"] as? String, let value = o["value"] as? String else { return nil }
-            let kind = o["kind"] as? Json
-            let with = kind?.first?.value as? [Any] ?? []
-            let ends = with.compactMap { $0 as? Double }
-            (self.id, self.section, self.value) = (id, section, value)
-            self.kind = kind?.keys.first ?? o["kind"] as? String ?? "text"
-            range = ends.count == 2 && ends[0] < ends[1] ? ends[0]...ends[1] : 0...1
-            choices = with.compactMap { $0 as? String }
-        }
-    }
 
     struct Question {
         let text, detail: String
@@ -223,36 +207,47 @@ struct CameraSettings: View {
 
     var body: some View {
         Form {
-            Section {
-                ForEach((home.switches[camera.id] ?? [:]).keys.sorted(), id: \.self) { a in
-                    Toggle(t("action_\(a)"), isOn: .init(
-                        get: { home.switches[camera.id]?[a] ?? false },
-                        set: { on in Task { await home.act(a, on, to: ["these": [camera.id]]); await home.refresh() } }
-                    ))
+            Pages(all: ["general", "image", "light", "recording"] + (device?.recorder == false ? ["notices", "clock", "network"] : []), now: $page)
+            if page == "general" {
+                Section {
+                    ForEach((home.switches[camera.id] ?? [:]).keys.sorted(), id: \.self) { a in
+                        Toggle(t("action_\(a)"), isOn: .init(
+                            get: { home.switches[camera.id]?[a] ?? false },
+                            set: { on in Task { await home.act(a, on, to: ["these": [camera.id]]); await home.refresh() } }
+                        ))
+                    }
+                }
+                Section {
+                    NavigationLink { DetectionScreen(camera: camera) } label: {
+                        VStack(alignment: .leading) {
+                            Text(t("section_detection"))
+                            Text(t("when_it_alerts")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !health.isEmpty { Section(t("health")) { state } }
+            }
+            if page == "image" || page == "light" || page == "recording" || page == "general" {
+                // Those of the detectors have a page of their own.
+                let theirs = page == "general" ? "alerts" : page
+                if settings == nil { ProgressView() }
+                SettingRows(all: $settings, page: theirs) { s in
+                    Task { await home.order("set", camera.id, s.id, s.value) }
                 }
             }
-            Section { NavigationLink(t("section_detection")) { DetectionScreen(camera: camera) } }
-            if !health.isEmpty { Section(t("health")) { state } }
-            // Those of the detectors have a page of their own.
-            if let settings = settings?.filter({ $0.section != "detector" }) {
-                ForEach(settings.map(\.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }, id: \.self) { s in
-                    Section(word("section", s)) { ForEach(settings.filter { $0.section == s }, content: row) }
-                }
-            } else {
-                ProgressView()
-            }
-            if home.mail {
+            if page == "general", home.mail {
                 Button(t("mail_here")) { ask("mail_here", "mail_here_detail") { await home.order("mail_here", camera.id, done: t("done")) } }
             }
             if let device {
-                if device.recorder {
+                if !device.recorder {
+                    Machine(device: device, page: page, care: care)
+                } else if page == "general" {
                     Section { NavigationLink(t("belongs", device.name)) { DeviceScreen(id: device.id) } }
-                } else {
-                    Machine(device: device) { dismiss() }
                 }
             }
         }
         .navigationTitle(camera.name).navigationBarTitleDisplayMode(.inline)
+        .modifier(CareQuestions(care: care, device: device?.recorder == false ? device : nil) { dismiss() })
         .alert(asking?.text ?? "", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { q in
             Button(q.text, role: .destructive) { Task { await q.act() } }
             Button(t("cancel"), role: .cancel) {}
@@ -276,35 +271,120 @@ struct CameraSettings: View {
             LabeledContent(t("disk"), value: String(format: "%.0f / %.0f GB", d[1] / 1000, d[0] / 1000))
         }
     }
+}
+
+/// Something that can be changed, as the core gives it (crates/baichuan/src/settings.rs).
+struct Setting: Identifiable {
+    let id, section, page, kind: String
+    /// Its section is changed as a whole, when somebody says so.
+    let together: Bool
+    let range: ClosedRange<Double>
+    let choices: [String]
+    var value: String
+
+    init?(_ o: Json) {
+        guard let id = o["id"] as? String, let section = o["section"] as? String, let value = o["value"] as? String else { return nil }
+        let kind = o["kind"] as? Json
+        let with = kind?.first?.value as? [Any] ?? []
+        let ends = with.compactMap { $0 as? Double }
+        (self.id, self.section, self.value) = (id, section, value)
+        page = o["page"] as? String ?? ""
+        together = o["together"] as? Bool ?? false
+        self.kind = kind?.keys.first ?? o["kind"] as? String ?? "text"
+        range = ends.count == 2 && ends[0] < ends[1] ? ends[0]...ends[1] : 0...1
+        choices = with.compactMap { $0 as? String }
+    }
+}
+
+/// The names of the pages, to go from one to another.
+struct Pages: View {
+    let all: [String]
+    @Binding var now: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(all, id: \.self) { p in
+                    Button { now = p } label: {
+                        Text(word("page", p)).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(now == p ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: Capsule())
+                            .foregroundStyle(now == p ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(now == p ? .isSelected : [])
+                }
+            }
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+    }
+}
+
+/// The settings of a page, by sections. Those that go together are only given when they are saved.
+struct SettingRows: View {
+    @Binding var all: [Setting]?
+    /// As they are where they are kept, for what is saved as a whole.
+    var sent: [Setting] = []
+    let page: String
+    let send: (Setting) -> Void
+    var save: ([Setting]) -> Void = { _ in }
+
+    var body: some View {
+        let ours = (all ?? []).filter { $0.page == page && $0.section != "detector" }
+        ForEach(ours.map(\.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }, id: \.self) { name in
+            let those = ours.filter { $0.section == name }
+            Section {
+                ForEach(those, content: row)
+                if those.contains(where: \.together) {
+                    let new = those.filter { s in sent.contains { $0.id == s.id && $0.value != s.value } }
+                    Button(t("save")) { save(new) }.disabled(new.isEmpty)
+                    if !new.isEmpty { Text(t("unsaved")).font(.caption).foregroundStyle(.secondary) }
+                }
+            } header: { Text(word("section", name)) } footer: {
+                if t("about_\(name)") != "about_\(name)" { Text(t("about_\(name)")) }
+            }
+        }
+    }
 
     @ViewBuilder private func row(_ s: Setting) -> some View {
         let value = Binding<String>(
-            get: { settings?.first { $0.id == s.id }?.value ?? s.value },
-            set: { v in if let i = settings?.firstIndex(where: { $0.id == s.id }) { settings?[i].value = v } }
+            get: { all?.first { $0.id == s.id }?.value ?? s.value },
+            set: { v in if let i = all?.firstIndex(where: { $0.id == s.id }) { all?[i].value = v } }
         )
         let name = word("set", s.id)
         switch s.kind {
         case "on_off":
-            Toggle(name, isOn: .init(get: { value.wrappedValue == "1" }, set: { value.wrappedValue = $0 ? "1" : "0"; send(s.id) }))
+            Toggle(name, isOn: .init(get: { value.wrappedValue == "1" }, set: { value.wrappedValue = $0 ? "1" : "0"; done(s.id) }))
         case "range":
             VStack(alignment: .leading) {
                 LabeledContent(name, value: value.wrappedValue)
                 Slider(value: .init(
                     get: { Double(value.wrappedValue) ?? s.range.lowerBound }, set: { value.wrappedValue = String(Int($0)) }
-                ), in: s.range, step: 1) { if !$0 { send(s.id) } }
+                ), in: s.range, step: 1) { if !$0 { done(s.id) } }
             }
         case "choice":
-            Picker(name, selection: .init(get: { value.wrappedValue }, set: { value.wrappedValue = $0; send(s.id) })) {
+            Picker(name, selection: .init(get: { value.wrappedValue }, set: { value.wrappedValue = $0; done(s.id) })) {
                 ForEach(s.choices, id: \.self) { Text(word("choice", $0)).tag($0) }
             }
+        case "secret":
+            VStack(alignment: .leading) {
+                LabeledContent(name) { SecureField(name, text: value).multilineTextAlignment(.trailing).onSubmit { done(s.id) } }
+                Text(t("password_kept")).font(.caption).foregroundStyle(.secondary)
+            }
+        case "number":
+            LabeledContent(name) {
+                TextField(name, text: value).multilineTextAlignment(.trailing).keyboardType(.numbersAndPunctuation).onSubmit {
+                    if let n = Double(value.wrappedValue), s.range.contains(n) { done(s.id) }
+                }
+            }
         default:
-            LabeledContent(name) { TextField(name, text: value).multilineTextAlignment(.trailing).onSubmit { send(s.id) } }
+            LabeledContent(name) {
+                TextField(name, text: value).multilineTextAlignment(.trailing).textInputAutocapitalization(.never)
+                    .autocorrectionDisabled().onSubmit { done(s.id) }
+            }
         }
     }
 
-    private func send(_ id: String) {
-        guard let value = settings?.first(where: { $0.id == id })?.value else { return }
-        Task { await home.order("set", camera.id, id, value) }
+    private func done(_ id: String) {
+        if let s = all?.first(where: { $0.id == id }), !s.together { send(s) }
     }
 }
 

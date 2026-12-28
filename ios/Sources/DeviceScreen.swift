@@ -6,13 +6,16 @@ struct DeviceScreen: View {
     @EnvironmentObject private var home: Home
     @Environment(\.dismiss) private var dismiss
     @State private var removing: Camera?
+    @State private var page = "general"
+    @StateObject private var care = Care()
 
     var body: some View {
         Form {
             if let device = home.devices.first(where: { $0.id == id }) {
                 if let problem = device.problem { Text(word("problem", problem)).foregroundStyle(Color.alarm) }
-                cameras(of: device)
-                if let all = home.general[id] {
+                Pages(all: ["general", "notices", "clock", "network"], now: $page)
+                if page == "general" { cameras(of: device) }
+                if page == "general", let all = home.general[id] {
                     Section {
                         ForEach(all.keys.sorted(), id: \.self) { a in
                             Toggle(t("action_\(a)"), isOn: .init(get: { home.general[id]?[a] ?? false }, set: { on in
@@ -21,10 +24,11 @@ struct DeviceScreen: View {
                         }
                     } header: { Text(t("general")) } footer: { Text(t("general_detail")) }
                 }
-                Machine(device: device) { dismiss() }
+                Machine(device: device, page: page, care: care)
             }
         }
         .navigationTitle(home.devices.first { $0.id == id }?.name ?? "").navigationBarTitleDisplayMode(.inline)
+        .modifier(CareQuestions(care: care, device: home.devices.first { $0.id == id }) { dismiss() })
         .alert(t("remove_camera"), isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { c in
             Button(t("remove_camera"), role: .destructive) { hide(c.id, true) }
             Button(t("cancel"), role: .cancel) {}
@@ -65,16 +69,19 @@ struct DeviceScreen: View {
     }
 }
 
-/// What is of the whole of a device, also when it is only a camera.
-struct Machine: View {
-    let device: Device
-    let gone: () -> Void
-    @EnvironmentObject private var home: Home
-    @State private var disks: [Disk] = []
-    @State private var formatting: Disk?
-    @State private var asking: String?
-    @State private var naming = false
-    @State private var name = ""
+/// What is known of the whole of a device, and what is being asked about it.
+@MainActor
+final class Care: ObservableObject {
+    @Published var disks: [Disk] = []
+    @Published var formatting: Disk?
+    @Published var asking: String?
+    @Published var naming = false
+    @Published var name = ""
+    @Published var settings: [Setting]?
+    /// As the device has them.
+    @Published var sent: [Setting] = []
+    /// What is about to change of its network.
+    @Published var network: [Setting] = []
 
     struct Disk: Identifiable {
         let id: Int
@@ -82,13 +89,52 @@ struct Machine: View {
         let ready: Bool
     }
 
+    func lookDisks(_ device: String) async {
+        let answer = await Core.ask("disks", device)
+        guard answer.kind == "disks" else { return }
+        disks = (answer.value as? [Json] ?? []).compactMap { d in
+            guard let n = d["number"] as? Int, let size = d["size"] as? Double, let free = d["free"] as? Double else { return nil }
+            return Disk(id: n, size: size, free: free, ready: d["ready"] as? Bool ?? false)
+        }
+    }
+
+    func lookSettings(_ device: String) async {
+        let answer = await Core.ask("device_settings", device)
+        if let problem = answer.problem { Home.shared.say(word("problem", problem)) }
+        sent = (answer.value as? [Json] ?? []).compactMap(Setting.init)
+        settings = sent
+    }
+
+    func change(_ device: String, _ new: [Setting]) {
+        Task {
+            await Home.shared.order("set_device", device, new.map { [$0.id, $0.value] }, done: t("done"))
+            await lookSettings(device)
+        }
+    }
+}
+
+/// What is of the whole of a device, also when it is only a camera.
+struct Machine: View {
+    let device: Device
+    let page: String
+    @ObservedObject var care: Care
+    @EnvironmentObject private var home: Home
+
     var body: some View {
-        Group {
-            if !disks.isEmpty { Section(t("disks")) { ForEach(disks, content: row) } }
+        if ["notices", "clock", "network"].contains(page) {
+            if care.settings == nil { ProgressView() }
+            SettingRows(all: $care.settings, sent: care.sent, page: page) { care.change(device.id, [$0]) } save: { new in
+                // This one is asked twice: with a mistake, somebody has to go to where the device is.
+                if new.contains(where: { $0.section == "network" }) { care.network = new } else { care.change(device.id, new) }
+            }
+        }
+        if page == "notices" {
             Section {
-                Button(t("email_test")) { order("try_email", device.id, done: "email_sent") }
+                Button(t("email_test")) { Task { await home.order("try_email", device.id, done: t("email_sent")) } }
             } footer: { Text(t("email_test_detail")) }
-            Section(t("section_access")) {
+        }
+        if page == "network" {
+            Section {
                 // Its only address may be its number: there is nothing to go back to.
                 let only = device.host.range(of: "^[A-Z0-9]{16}$", options: .regularExpression) != nil
                 Toggle(isOn: .init(get: { device.anywhere }, set: { on in
@@ -100,37 +146,20 @@ struct Machine: View {
                 .disabled(only)
                 NavigationLink(t("users")) { UsersScreen(device: device.id) }
             }
+        }
+        if page == "general" {
+            if !care.disks.isEmpty { Section(t("disks")) { ForEach(care.disks, content: row) } }
             Section("\(device.model) · \(device.firmware)") {
-                Button { (name, naming) = (device.name, true) } label: { LabeledContent(t("name"), value: device.name) }
-                Button(t("set_clock")) { order("maintain", device.id, "set_clock") }
-                Button(t("reboot")) { asking = "reboot" }
-                Button(t("update_camera")) { asking = "update_camera" }
-                Button(t("remove_camera"), role: .destructive) { asking = "remove_camera" }
+                Button { (care.name, care.naming) = (device.name, true) } label: { LabeledContent(t("name"), value: device.name) }
+                Button(t("set_clock")) { Task { await home.order("maintain", device.id, "set_clock", done: t("done")) } }
+                Button(t("reboot")) { care.asking = "reboot" }
+                Button(t("update_camera")) { care.asking = "update_camera" }
+                Button(t("remove_camera"), role: .destructive) { care.asking = "remove_camera" }
             }
-        }
-        .task { await look() }
-        .sheet(item: $formatting) { d in FormatSheet { order("format", device.id, d.id, done: "format_done") } }
-        // Each in a view of its own: of several in the same one, only the last is shown.
-        .background {
-            Color.clear.alert(t("name"), isPresented: $naming) {
-                TextField(t("name"), text: $name)
-                Button(t("save")) {
-                    Task { await home.order("rename", device.id, name); await home.refresh() }
-                }
-                Button(t("cancel"), role: .cancel) {}
-            }
-        }
-        .background {
-            Color.clear.alert(
-                asking.map { t($0) } ?? "", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking
-            ) { what in
-                Button(t(what), role: .destructive) { sure(what) }
-                Button(t("cancel"), role: .cancel) {}
-            } message: { _ in Text(device.name) }
         }
     }
 
-    @ViewBuilder private func row(_ d: Disk) -> some View {
+    @ViewBuilder private func row(_ d: Care.Disk) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading) {
@@ -139,34 +168,68 @@ struct Machine: View {
                     Text(d.ready ? free : t("disk_bad")).font(.caption).foregroundStyle(d.ready ? Color.secondary : .alarm)
                 }
                 Spacer()
-                Button(t("format_disk"), role: .destructive) { formatting = d }.buttonStyle(.borderless)
+                Button(t("format_disk"), role: .destructive) { care.formatting = d }.buttonStyle(.borderless)
             }
             if d.ready, d.size > 0 { ProgressView(value: min(max(1 - d.free / d.size, 0), 1)) }
         }
     }
+}
 
-    private func look() async {
-        let answer = await Core.ask("disks", device.id)
-        guard answer.kind == "disks" else { return }
-        disks = (answer.value as? [Json] ?? []).compactMap { d in
-            guard let n = d["number"] as? Int, let size = d["size"] as? Double, let free = d["free"] as? Double else { return nil }
-            return Disk(id: n, size: size, free: free, ready: d["ready"] as? Bool ?? false)
-        }
-    }
+/// What is asked before doing something to a device. It goes in the page and not in its lines, which come and go.
+struct CareQuestions: ViewModifier {
+    @ObservedObject var care: Care
+    let device: Device?
+    let gone: () -> Void
+    @EnvironmentObject private var home: Home
 
-    private func order(_ name: String, _ first: Any, _ second: Any? = nil, done: String = "done") {
-        Task {
-            if let second { await home.order(name, first, second, done: t(done)) } else { await home.order(name, first, done: t(done)) }
-            if name == "format" { await look() }
-        }
+    func body(content: Content) -> some View {
+        content
+            .task(id: device?.id) { if let device { await care.lookDisks(device.id) } }
+            .task(id: device?.id) { if let device { await care.lookSettings(device.id) } }
+            .sheet(item: $care.formatting) { d in
+                FormatSheet {
+                    guard let device else { return }
+                    Task {
+                        await home.order("format", device.id, d.id, done: t("format_done"))
+                        await care.lookDisks(device.id)
+                    }
+                }
+            }
+            // Each in a view of its own: of several in the same one, only the last is shown.
+            .background {
+                Color.clear.alert(t("change_network"), isPresented: .init(get: { !care.network.isEmpty }, set: { if !$0 { care.network = [] } }), presenting: care.network) { new in
+                    Button(t("change_network"), role: .destructive) { if let device { care.change(device.id, new) } }
+                    Button(t("cancel"), role: .cancel) {}
+                } message: { _ in Text(t("about_network")) }
+            }
+            .background {
+                Color.clear.alert(t("name"), isPresented: $care.naming) {
+                    TextField(t("name"), text: $care.name)
+                    Button(t("save")) {
+                        guard let device else { return }
+                        Task { await home.order("rename", device.id, care.name); await home.refresh() }
+                    }
+                    Button(t("cancel"), role: .cancel) {}
+                }
+            }
+            .background {
+                Color.clear.alert(
+                    care.asking.map { t($0) } ?? "", isPresented: .init(get: { care.asking != nil }, set: { if !$0 { care.asking = nil } }),
+                    presenting: care.asking
+                ) { what in
+                    Button(t(what), role: .destructive) { sure(what) }
+                    Button(t("cancel"), role: .cancel) {}
+                } message: { _ in Text(device?.name ?? "") }
+            }
     }
 
     private func sure(_ what: String) {
-        switch what {
-        case "reboot": order("maintain", device.id, "reboot")
-        case "update_camera": order("maintain", device.id, "update")
-        default:
-            Task {
+        guard let device else { return }
+        Task {
+            switch what {
+            case "reboot": await home.order("maintain", device.id, "reboot", done: t("done"))
+            case "update_camera": await home.order("maintain", device.id, "update", done: t("done"))
+            default:
                 await home.order("remove_device", device.id)
                 await home.refresh()
                 gone()

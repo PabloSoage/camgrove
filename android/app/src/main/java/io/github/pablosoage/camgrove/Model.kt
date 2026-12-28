@@ -65,9 +65,11 @@ object Actions {
     const val RECORDING = "recording"
     const val PUSH = "push"
     const val PRIVACY = "privacy"
+    const val BUZZER = "buzzer"
+    const val FTP = "ftp"
 
     /** Those that stay on or off. */
-    val SWITCHES = listOf(EMAIL, SIREN_ON_ALARM, RECORDING, PUSH, PRIVACY)
+    val SWITCHES = listOf(EMAIL, SIREN_ON_ALARM, RECORDING, PUSH, PRIVACY, BUZZER, FTP)
 }
 
 data class Device(
@@ -215,11 +217,14 @@ data class Encoding(
 data class Setting(
     val id: String,
     val section: String,
+    val page: String,
     val value: String,
-    /** `on_off`, `range`, `choice` or `text`. */
+    /** `on_off`, `range`, `choice`, `text`, `number` or `secret`. */
     val kind: String,
     val range: IntRange = 0..0,
     val choices: List<String> = emptyList(),
+    /** Its section is changed as a whole, when somebody says so. */
+    val together: Boolean = false,
 ) {
     companion object {
         fun parse(o: JSONObject): Setting {
@@ -227,9 +232,10 @@ data class Setting(
             val name = if (kind is JSONObject) kind.keys().next() else kind.toString()
             val with = (kind as? JSONObject)?.getJSONArray(name)
             return Setting(
-                o.getString("id"), o.getString("section"), o.getString("value"), name,
-                if (name == "range") with!!.getInt(0)..with.getInt(1) else 0..0,
+                o.getString("id"), o.getString("section"), o.getString("page"), o.getString("value"), name,
+                if (name == "range" || name == "number") with!!.getInt(0)..with.getInt(1) else 0..0,
                 if (name == "choice") with!!.strings() else emptyList(),
+                o.getBoolean("together"),
             )
         }
     }

@@ -192,6 +192,11 @@ impl Fleet {
                 self.camera(&id).await?.set(id.channel, &name, &value).await?;
                 Response::Ok
             }
+            Request::DeviceSettings(device) => Response::Settings(self.device(device).await?.device_settings().await?),
+            Request::SetDevice(device, changes) => {
+                self.device(device).await?.set_device(&changes).await?;
+                Response::Ok
+            }
             Request::Health(id) => Response::Health(self.camera(&id).await?.health(id.channel).await),
             Request::Turn(id, turn, speed) => {
                 self.camera(&id).await?.turn_to(id.channel, turn, speed).await?;
@@ -404,7 +409,7 @@ impl Fleet {
             }
             Request::General => {
                 let devices = self.home().devices.into_iter().filter(|d| d.problem.is_none()).map(|d| d.id).collect();
-                let all = vec![Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording];
+                let all = Action::LASTING.to_vec();
                 Response::General(self.general_of(devices, all).await)
             }
             Request::Whole { action, on, to } => Response::Done(self.whole(action, on, &to).await?),
@@ -727,7 +732,7 @@ impl Fleet {
     async fn switches(&self, to: &Target) -> Result<BTreeMap<CameraId, BTreeMap<Action, bool>>, Problem> {
         let read = |camera: Camera, channel| async move {
             let mut on = BTreeMap::new();
-            for action in [Action::SirenOnAlarm, Action::Email, Action::Push, Action::Recording, Action::Privacy] {
+            for action in Action::LASTING {
                 let switch = action.switch().unwrap_or(Switch::Email);
                 if let Ok(is) = camera.is_on(channel, switch).await {
                     on.insert(action, is);

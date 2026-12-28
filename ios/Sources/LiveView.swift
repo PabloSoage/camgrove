@@ -243,6 +243,7 @@ struct RecordingsView: View {
     @State private var day = Date()
     @State private var events: [Piece]?
     @State private var files: [Piece] = []
+    @State private var only = ""
 
     struct Piece: Identifiable, Hashable {
         let from, to: String
@@ -261,7 +262,15 @@ struct RecordingsView: View {
             DatePicker(t("recordings"), selection: $day, in: ...Date(), displayedComponents: .date)
             if let events {
                 if events.isEmpty, files.isEmpty { Text(t("nothing_recorded")) }
-                ForEach(events) { row($0, $0.seen.map { word("seen", $0) }.joined(separator: ", ")) }
+                let kinds = Set(events.flatMap(\.seen)).sorted()
+                // In a day of a busy street there are hundreds.
+                if kinds.count > 1 {
+                    Picker(t("section_detection"), selection: $only) {
+                        Text(t("all")).tag("")
+                        ForEach(kinds, id: \.self) { Text(word("seen", $0)).tag($0) }
+                    }
+                }
+                ForEach(events.filter { !kinds.contains(only) || $0.seen.contains(only) }) { row($0, $0.seen.map { word("seen", $0) }.joined(separator: ", ")) }
                 if !files.isEmpty { Section(t("whole_files")) { ForEach(files) { row($0, "") } } }
             } else {
                 ProgressView()
@@ -294,6 +303,8 @@ struct PlayView: View {
     @StateObject private var viewer: Viewer
     @State private var paused = false
     @State private var speed = 1.0
+    /// The light one comes sooner from outside.
+    @State private var best = false
     @State private var file: URL?
 
     init(camera: Camera, piece: RecordingsView.Piece) {
@@ -325,10 +336,16 @@ struct PlayView: View {
                 }
                 .buttonStyle(.bordered).tint(file == nil ? nil : .red)
             }
+            Picker(t("best"), selection: $best) {
+                Text(t("fluid")).tag(false)
+                Text(t("best")).tag(true)
+            }
+            .pickerStyle(.segmented).padding(.horizontal).disabled(file != nil)
             Spacer()
         }
+        .onChange(of: best) { viewer.open($0 ? 0 : 1) }
         .navigationTitle(piece.text).navigationBarTitleDisplayMode(.inline)
-        .onAppear { viewer.hearing = true; viewer.open(0) }
+        .onAppear { viewer.hearing = true; viewer.open(best ? 0 : 1) }
         .onDisappear {
             if let done = file, viewer.save(nil) { Task { await keep(done, video: true) } }
             viewer.close()

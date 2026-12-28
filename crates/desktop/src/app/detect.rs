@@ -78,6 +78,8 @@ impl App {
                 card(ui, |ui| ui.label(t("no_detectors")));
                 return;
             }
+            card(ui, |ui| when(ui, all));
+            ui.label(theme::strong(t("where_and_when")));
             ui.horizontal(|ui| {
                 let kinds: Vec<_> = all.iter().map(|d| (d.kind.clone(), word("kind", &d.kind))).collect();
                 if let Some(kind) = theme::tabs(ui, &detection.kind, &kinds) {
@@ -91,7 +93,9 @@ impl App {
             if one.zone.is_some() {
                 card(ui, |ui| place(ui, one, first, detection.picture.as_ref(), &mut detection.clearing));
             }
-            card(ui, |ui| how(ui, one));
+            if one.sizes.is_some() {
+                card(ui, |ui| how(ui, one));
+            }
             let kind = &detection.kind;
             let ours = |p: &Plan| p.kind == *kind || (kind == MOTION && p.kind == "always");
             if detection.plans.iter().any(ours) {
@@ -102,6 +106,8 @@ impl App {
                             "recording" => Action::Recording,
                             "email" => Action::Email,
                             "push" => Action::Push,
+                            "buzzer" => Action::Buzzer,
+                            "ftp" => Action::Ftp,
                             _ => Action::SirenOnAlarm,
                         };
                         let on = self.switches.get(id).and_then(|s| s.get(&action)).copied().unwrap_or(true);
@@ -273,16 +279,37 @@ fn paint(zone: &mut Zone, from: Pos2, to: Pos2, cell: Vec2, brush: f32, on: bool
     zone.cells = zone.cells.chars().enumerate().map(mark).collect();
 }
 
-fn how(ui: &mut Ui, d: &mut Detector) {
-    ui.heading(t("how_it_looks"));
-    let least = i32::from(d.kind == MOTION);
-    row(ui, t("sensitivity"), t("sensitivity_detail"), |ui| theme::slider(ui, &mut d.sensitivity, least..=d.most));
-    if let Some(seconds) = &mut d.seconds {
-        let mut value = i32::from(*seconds);
-        if row(ui, t("seconds_there"), "", |ui| theme::slider(ui, &mut value, 0..=8)).changed() {
-            *seconds = value as u8;
+/// How much it takes for each thing, and for how long: what is most changed, all together.
+fn when(ui: &mut Ui, all: &mut [Detector]) {
+    ui.heading(t("when_it_alerts"));
+    hint(ui, &format!("{}: {}", t("sensitivity"), t("sensitivity_detail")));
+    hint(ui, &format!("{}: {}", t("alarm_delay"), t("alarm_delay_detail")));
+    for d in all {
+        let kind = word("kind", &d.kind);
+        ui.add_space(8.0);
+        ui.label(theme::strong(&kind));
+        let least = i32::from(d.kind == MOTION);
+        named(ui, "sensitivity", &kind, &mut d.sensitivity, least..=d.most);
+        match &mut d.seconds {
+            Some(seconds) => {
+                let mut value = i32::from(*seconds);
+                named(ui, "alarm_delay", &kind, &mut value, 0..=8);
+                *seconds = value as u8;
+            }
+            None => hint(ui, t("motion_no_delay")),
         }
     }
+}
+
+/// A slider that says of what it is to whoever does not see it.
+fn named(ui: &mut Ui, title: &str, kind: &str, value: &mut i32, range: std::ops::RangeInclusive<i32>) {
+    let r = row(ui, t(title), "", |ui| theme::slider(ui, value, range));
+    let name = format!("{}: {kind}", t(title));
+    ui.ctx().accesskit_node_builder(r.id, |node| node.set_label(name));
+}
+
+fn how(ui: &mut Ui, d: &mut Detector) {
+    ui.heading(t("how_it_looks"));
     if let Some(sizes) = &mut d.sizes {
         for (title, (w, h)) in [("smallest", &mut sizes.min), ("largest", &mut sizes.max)] {
             for (side, n) in [("wide", w), ("high", h)] {

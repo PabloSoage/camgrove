@@ -197,9 +197,22 @@ async fn everything(home: &Home) {
     };
     assert_eq!((on[&ids[0]][&Action::Email], on[&ids[0]][&Action::SirenOnAlarm]), (false, true));
     // With a mode it works, although the recorder did not let them.
-    assert!(matches!(home.ask(Request::SetGeneral(device.clone(), Action::SirenOnAlarm, false)).await, Response::Ok));
+    let steps = vec![step(Action::Buzzer, true)];
+    assert!(matches!(home.ask(Request::SetMode("Night".into(), steps)).await, Response::Ok));
+    assert!(matches!(home.ask(Request::SetGeneral(device.clone(), Action::Buzzer, false)).await, Response::Ok));
     assert!(matches!(home.ask(Request::Mode("Night".into())).await, Response::Done(_)));
-    assert!(general().await[&device][&Action::SirenOnAlarm]);
+    assert!(general().await[&device][&Action::Buzzer]);
+    assert!(!general().await[&device].contains_key(&Action::SirenOnAlarm), "recorders have no switch for it");
+
+    // What is of the whole recorder.
+    let change = vec![("time_zone".to_owned(), "UTC+2".to_owned()), ("restart".to_owned(), "0".to_owned())];
+    assert!(matches!(home.ask(Request::SetDevice(device.clone(), change)).await, Response::Ok));
+    let Response::Settings(all) = home.ask(Request::DeviceSettings(device.clone())).await else { panic!() };
+    let value = |id: &str| all.iter().find(|s| s.id == id).unwrap().value.clone();
+    assert_eq!(
+        (value("time_zone"), value("restart"), value("restart_hour")),
+        ("UTC+2".into(), "0".into(), "02:00".into())
+    );
 
     // A guard: a car at the gate sounds the siren of the yard.
     let guard = Guard {

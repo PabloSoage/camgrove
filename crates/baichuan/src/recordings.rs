@@ -9,6 +9,9 @@ use crate::xml::{self, Element};
 use crate::{Camera, Error, Quality, cmd};
 
 const PAGES: usize = 100;
+/// Why there is a file. A recorder refuses the whole question if there is one that it does not know, as `pir` or `cry`.
+const REASONS: &str = "manual, sched, io, md, people, face, vehicle, dog_cat, visitor, other, package, crossline, \
+    intrusion, loitering, legacy, loss";
 const KINDS: &str = "md, pir, io, people, face, vehicle, dog_cat, visitor, other, package, cry, crossline, intrusion, \
     loitering, legacy, loss";
 
@@ -133,7 +136,7 @@ impl Camera {
         let inside = format!(
             "<FileInfo>\n{uid}<searchAITrack>1</searchAITrack>\n<channelId>{channel}</channelId>\n\
              <logicChnBitmap>255</logicChnBitmap>\n<streamType>{kind}</streamType>\n\
-             <recordType>manual, sched, {KINDS}</recordType>\n{range}</FileInfo>"
+             <recordType>{REASONS}</recordType>\n{range}</FileInfo>"
         );
         let opened = self.ask(cmd::FILES_OPEN, None, &xml::body("FileInfoList", &inside)).await?;
         let Some(handle) = opened.get("handle") else { return Ok(Vec::new()) };

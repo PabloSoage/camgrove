@@ -7,7 +7,7 @@ use eframe::egui::{self, Align, Button, Color32, FontId, Layout, RichText, Sense
 
 use super::{App, Page, after, between, file, problem_text, seen_text, time, when};
 use crate::live::Source;
-use crate::text::t;
+use crate::text::{t, word};
 use crate::theme::{self, icon, look};
 
 /// A line of a list, that can be pressed.
@@ -144,7 +144,25 @@ impl App {
                     if found.files.is_empty() && found.events.is_empty() {
                         theme::hint(ui, t("nothing_recorded"));
                     }
-                    for (a, b, seen) in found.events.iter().rev() {
+                    let mut kinds: Vec<_> = found.events.iter().flat_map(|e| &e.2).collect();
+                    kinds.sort_unstable();
+                    kinds.dedup();
+                    // In a day of a busy street there are hundreds.
+                    if kinds.len() > 1 {
+                        let name = |k: Option<&String>| k.map_or_else(|| t("all").to_owned(), |k| word("seen", k));
+                        let only = &mut self.calendar.only;
+                        egui::ComboBox::from_id_salt("only")
+                            .selected_text(name(only.as_ref().filter(|o| kinds.contains(o))))
+                            .width(ui.available_width() - 8.0)
+                            .show_ui(ui, |ui| {
+                                for k in std::iter::once(None).chain(kinds.iter().copied().map(Some)) {
+                                    ui.selectable_value(only, k.cloned(), name(k));
+                                }
+                            });
+                        ui.add_space(6.0);
+                    }
+                    let only = self.calendar.only.as_ref().filter(|o| kinds.contains(o));
+                    for (a, b, seen) in found.events.iter().rev().filter(|e| only.is_none_or(|o| e.2.contains(o))) {
                         let drawing =
                             if seen.iter().any(|s| s == "people") { icon::PERSON } else { icon::PERSON_SIMPLE_RUN };
                         if piece(ui, drawing, &seen_text(seen), &time(*a), playing == Some((*a, *b))) {
@@ -164,7 +182,7 @@ impl App {
                 });
             });
         if let Some(when) = chosen {
-            self.see(&[Source { camera: id.clone(), quality: Quality::Main, when: Some(when) }]);
+            self.see(&[Source { camera: id.clone(), quality: self.watched(), when: Some(when) }]);
         }
         let name = self.name(id);
         let Some(view) = self.views.iter().find(|v| v.source.when.is_some()) else {
@@ -178,7 +196,7 @@ impl App {
             return;
         };
         let Some((start, end)) = view.source.when else { return };
-        let size = Vec2::new(ui.available_width(), (ui.available_height() - 104.0).max(120.0));
+        let size = Vec2::new(ui.available_width(), (ui.available_height() - 126.0).max(120.0));
         if Self::view(ui, view, size, &name, true) {
             view.pause(!view.paused());
         }
@@ -202,6 +220,12 @@ impl App {
             theme::hint(ui, &time(end));
         });
         ui.horizontal(|ui| {
+            let ways = [(false, t("fluid").to_owned()), (true, t("best").to_owned())];
+            if let Some(best) = theme::tabs(ui, &self.calendar.best, &ways) {
+                self.calendar.best = best;
+                to = Some((after(start, state.at), end));
+            }
+            ui.add_space(8.0);
             let speeds = [50, 100, 200, 400, 800].map(|s| (s, format!("{}×", s as f32 / 100.0)));
             if let Some(speed) = theme::tabs(ui, &view.speed(), &speeds) {
                 view.set_speed(speed);
@@ -213,12 +237,17 @@ impl App {
                 save = button.clicked();
             });
         });
+        theme::hint(ui, t("quality_detail"));
         if save {
             self.save_clip(id, &name, (start, end));
         }
         if to.is_some() {
-            self.see(&[Source { camera: id.clone(), quality: Quality::Main, when: to }]);
+            self.see(&[Source { camera: id.clone(), quality: self.watched(), when: to }]);
         }
+    }
+
+    fn watched(&self) -> Quality {
+        if self.calendar.best { Quality::Main } else { Quality::Sub }
     }
 
     fn save_clip(&mut self, id: &CameraId, name: &str, when: (Moment, Moment)) {

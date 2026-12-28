@@ -278,8 +278,35 @@ fn a_recorder_is_managed_in_its_page() {
     trial.window.query_all_by_label(t("format_disk")).last().unwrap().click_accesskit();
     trial.until(|_| told(cmd::FORMAT, "<initId>0") == 1);
 
+    // The mail is changed as a whole, and only when it is said.
+    trial.press(&word("page", "notices"));
+    trial.until(|w| w.query_all_by_label(&word("set", "mail_server")).next().is_some());
+    let place = |w: &Harness<'static, App>| {
+        w.query_all_by_role(Role::TextInput).position(|n| n.accesskit_node().value().as_deref() == Some("465"))
+    };
+    trial.until(|w| place(w).is_some());
+    let port = place(&trial.window).unwrap();
+    trial.window.query_all_by_role(Role::TextInput).nth(port).unwrap().focus();
+    trial.window.step();
+    trial.window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::A);
+    trial.write(Role::TextInput, port, "587");
+    trial.until(|w| w.query_by_label(t("unsaved")).is_some());
+    assert_eq!(told(43, ""), 0);
+    trial.press(t("save"));
+    trial.until(|_| told(43, "<smtpPort>587</smtpPort>") == 1);
+    assert_eq!(told(43, "<password>secret</password>"), 1, "the password stays");
+    // The network, twice.
+    trial.press(&word("page", "network"));
+    trial.until(|w| w.query_all_by_label(&word("set", "https_port")).next().is_some());
+    assert_eq!(told(77, ""), 0);
+    trial.press(&word("page", "general"));
+
     trial.press(&format!("{}: Barn 2", t("section_detection")));
-    trial.press(&word("kind", "people"));
+    // How long somebody has to be there is what is seen first, for each thing.
+    trial.until(|w| w.query_by_label(&format!("{}: {}", t("alarm_delay"), word("kind", "people"))).is_some());
+    trial.window.query_all_by_label(&word("kind", "people")).last().unwrap().click_accesskit();
+    trial.window.step();
+    trial.window.step();
     trial.press(t("mark_none"));
     trial.until(|_| told(343, "<type>people</type>") == 1);
     trial.press(t("as_it_was"));

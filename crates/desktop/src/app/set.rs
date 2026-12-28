@@ -222,41 +222,37 @@ impl App {
         let mut orders = Vec::new();
         let mut more = advanced::Orders::default();
         column(ui, 720.0, |ui| {
-            let switches = self.switches.get(id).cloned().unwrap_or_default();
-            if !switches.is_empty() {
-                card(ui, |ui| self.alarms(ui, id, switches, &mut orders));
+            let Some(device) = self.info.devices.iter().find(|d| d.id == id.device).cloned() else { return };
+            let mut pages = vec!["general", "image", "light", "recording"];
+            if !device.recorder {
+                pages.extend(["notices", "clock", "network"]);
             }
-            if let Some(e) = &self.about.encodings {
+            pages.push("more");
+            let page = self.pages(ui, &pages);
+            if page == "general" {
+                let switches = self.switches.get(id).cloned().unwrap_or_default();
+                if !switches.is_empty() {
+                    card(ui, |ui| self.alarms(ui, id, switches, &mut orders));
+                }
                 card(ui, |ui| {
-                    ui.heading(t("quality"));
-                    let both = [(Quality::Main, &e.main, "quality_main"), (Quality::Sub, &e.sub, "quality_sub")];
-                    for ((which, now, title), all) in both.into_iter().zip(&self.about.qualities) {
-                        let Some(now) = now else { continue };
-                        let text =
-                            |e: &Encoding| format!("{}×{} · {} fps · {} kbit/s", e.width, e.height, e.fps, e.kbps);
-                        row(ui, t(title), "", |ui| {
-                            let list = egui::ComboBox::from_id_salt(title).selected_text(text(now)).width(270.0);
-                            list.show_ui(ui, |ui| {
-                                for one in all {
-                                    if ui.selectable_label(text(one) == text(now), text(one)).clicked() {
-                                        let to = Encoding { codec: now.codec, audio: now.audio, ..one.clone() };
-                                        orders.push(Request::SetQuality(id.clone(), which, to));
-                                    }
-                                }
-                            });
-                        });
+                    if row(ui, t("section_detection"), t("when_it_alerts"), |ui| ui.button(t("change")).clicked()) {
+                        self.go(Page::Detection(id.clone()));
                     }
-                    hint(ui, t("quality_real"));
                 });
+            }
+            if page == "image" {
+                self.quality(ui, id, &mut orders);
             }
             if self.about.settings.is_none() {
                 ui.vertical_centered(|ui| ui.spinner());
             }
             // Those of the detectors have a page of their own.
-            let settings = self.about.settings.iter_mut().flatten().filter(|s| s.section != "detector");
+            let theirs = if page == "general" { "alerts" } else { page.as_str() };
+            let settings = self.about.settings.iter_mut().flatten();
+            let settings = settings.filter(|s| s.section != "detector" && s.page == theirs);
             for section in settings.collect::<Vec<_>>().chunk_by_mut(|a, b| a.section == b.section) {
                 card(ui, |ui| {
-                    ui.heading(word("section", &section[0].section));
+                    title(ui, &section[0].section);
                     for s in section {
                         if edit(ui, s) {
                             orders.push(Request::Set(id.clone(), s.id.clone(), s.value.clone()));
@@ -264,20 +260,46 @@ impl App {
                     }
                 });
             }
-            advanced::extras(ui, id, &mut self.about.extras, &mut more);
-            card(ui, |ui| advanced::documents(ui, id, &mut self.about.extras, &mut more));
-            let Some(device) = self.info.devices.iter().find(|d| d.id == id.device).cloned() else { return };
-            if device.recorder {
+            if page == "more" {
+                advanced::extras(ui, id, &mut self.about.extras, &mut more);
+                card(ui, |ui| advanced::documents(ui, id, &mut self.about.extras, &mut more));
+            }
+            if !device.recorder {
+                self.machine(ui, &page, &device, id, &mut orders, &mut more);
+            } else if page == "general" {
                 card(ui, |ui| {
                     if row(ui, &with("belongs", &[&device.name]), "", |ui| ui.button(t("manage")).clicked()) {
                         self.go(Page::Device(device.id.clone()));
                     }
                 });
-            } else {
-                self.machine(ui, &device, id, &mut orders, &mut more);
             }
         });
         self.send(id, orders, more);
+    }
+
+    fn quality(&self, ui: &mut Ui, id: &CameraId, orders: &mut Vec<Request>) {
+        if let Some(e) = &self.about.encodings {
+            card(ui, |ui| {
+                ui.heading(t("quality"));
+                let both = [(Quality::Main, &e.main, "quality_main"), (Quality::Sub, &e.sub, "quality_sub")];
+                for ((which, now, title), all) in both.into_iter().zip(&self.about.qualities) {
+                    let Some(now) = now else { continue };
+                    let text = |e: &Encoding| format!("{}×{} · {} fps · {} kbit/s", e.width, e.height, e.fps, e.kbps);
+                    row(ui, t(title), "", |ui| {
+                        let list = egui::ComboBox::from_id_salt(title).selected_text(text(now)).width(270.0);
+                        list.show_ui(ui, |ui| {
+                            for one in all {
+                                if ui.selectable_label(text(one) == text(now), text(one)).clicked() {
+                                    let to = Encoding { codec: now.codec, audio: now.audio, ..one.clone() };
+                                    orders.push(Request::SetQuality(id.clone(), which, to));
+                                }
+                            }
+                        });
+                    });
+                }
+                hint(ui, t("quality_real"));
+            });
+        }
     }
 
     /// Does what was asked for in a page.
@@ -344,8 +366,23 @@ impl App {
     }
 }
 
+fn field(ui: &mut Ui, text: egui::TextEdit<'_>, name: &str) -> egui::Response {
+    let r = ui.add(text.margin(Vec2::new(10.0, 7.0)));
+    ui.ctx().accesskit_node_builder(r.id, |node| node.set_label(name));
+    r
+}
+
+/// The name of a section, and what has to be known of it.
+pub(super) fn title(ui: &mut Ui, section: &str) {
+    ui.heading(word("section", section));
+    let key = format!("about_{section}");
+    if t(&key) != key {
+        hint(ui, t(&key));
+    }
+}
+
 /// Lets change a setting. Gives whether it has to be sent.
-fn edit(ui: &mut Ui, s: &mut Setting) -> bool {
+pub(super) fn edit(ui: &mut Ui, s: &mut Setting) -> bool {
     let name = word("set", &s.id);
     match &s.kind {
         Kind::OnOff => {
@@ -380,8 +417,19 @@ fn edit(ui: &mut Ui, s: &mut Setting) -> bool {
             s.value != before
         }
         Kind::Text => row(ui, &name, "", |ui| {
-            let text = egui::TextEdit::singleline(&mut s.value).char_limit(31).desired_width(230.0);
-            ui.add(text.margin(Vec2::new(10.0, 7.0))).lost_focus()
+            let most = if s.id == "name" { 31 } else { 127 };
+            let text = egui::TextEdit::singleline(&mut s.value).char_limit(most).desired_width(230.0);
+            field(ui, text, &name).lost_focus()
+        }),
+        Kind::Secret => row(ui, &name, t("password_kept"), |ui| {
+            let text = egui::TextEdit::singleline(&mut s.value).password(true).char_limit(127).desired_width(230.0);
+            field(ui, text, &name).lost_focus()
+        }),
+        Kind::Number(from, to) => row(ui, &name, "", |ui| {
+            let text = egui::TextEdit::singleline(&mut s.value).char_limit(5).desired_width(80.0);
+            let done = field(ui, text, &name).lost_focus();
+            s.value.retain(|c| c.is_ascii_digit());
+            done && s.value.parse().is_ok_and(|n: i32| (*from..=*to).contains(&n))
         }),
     }
 }

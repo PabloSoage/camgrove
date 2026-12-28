@@ -149,6 +149,81 @@ async fn settings_are_read_and_written() {
 }
 
 #[tokio::test]
+async fn settings_are_shown_as_people_say_them() {
+    let (mock, camera) = camera(Model { channels: 2, ..Model::default() }).await;
+    let value =
+        |all: &[Setting], id: &str| all.iter().find(|s| s.id == id).map(|s| s.value.clone()).unwrap_or_default();
+    let all = camera.settings(1).await.unwrap();
+    for (id, now, new, raw) in [
+        ("name_place", "bottom_right", "top_center", "<topLeftX>65537</topLeftX>\n<topLeftY>1</topLeftY>"),
+        ("backlight", "off", "dynamicRange", "<enable>1</enable>\n<mode>dynamicRange</mode>"),
+        ("spotlight_from", "18:00", "21:30", "<startHour>21</startHour>\n<startMin>30</startMin>"),
+        ("recording_after", "1 min", "5 min", "<recordDelayTime>300</recordDelayTime>"),
+        ("keep_recordings", "until_full", "7 d", "<cycle>-7</cycle>"),
+        ("gain_most", "62", "70", "<curMax>70</curMax>"),
+    ] {
+        assert_eq!(value(&all, id), now, "{id}");
+        camera.set(1, id, new).await.unwrap();
+        let said = mock.asked().pop().unwrap().1;
+        assert!(said.contains(raw), "{id}: {said}");
+        assert_eq!(value(&camera.settings(1).await.unwrap(), id), new);
+    }
+    let all = camera.device_settings().await.unwrap();
+    let is = |id: &str| value(&all, id);
+    assert_eq!(
+        (is("time_zone"), is("mail_every"), is("mail_content")),
+        ("UTC+1".into(), "5 min".into(), "picture".into())
+    );
+    assert_eq!(is("mail_password"), "", "a password is not told");
+    let mail = all.iter().find(|s| s.id == "mail_password").unwrap();
+    assert!(mail.together && mail.kind == Kind::Secret);
+
+    // What goes together is only one message, and what is not said stays.
+    let to = |id: &str, value: &str| (id.to_owned(), value.to_owned());
+    let before = mock.asked().len();
+    let new = [
+        to("mail_server", "mail.example.org"),
+        to("mail_port", "587"),
+        to("mail_password", ""),
+        to("mail_content", "text_only"),
+    ];
+    camera.set_device(&new).await.unwrap();
+    assert_eq!(mock.asked().len(), before + 1);
+    let said = mock.asked().pop().unwrap().1;
+    for part in ["mail.example.org", "587", "<password>secret</password>", "<attachmentType>none</attachmentType>"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    camera.set_device(&[to("time_zone", "UTC-3:30")]).await.unwrap();
+    assert!(mock.asked().pop().unwrap().1.contains("<timeZone>12600</timeZone>"));
+    let before = mock.asked().len();
+    for (id, bad) in [
+        ("ip", "10.0.0.999"),
+        ("mail_port", "70000"),
+        ("time_zone", "Madrid"),
+        ("restart_day", "Someday"),
+        ("bright", "1"),
+    ] {
+        assert!(
+            matches!(camera.set_device(&[to("push_every", "1 min"), to(id, bad)]).await, Err(Error::Unsupported)),
+            "{id}"
+        );
+    }
+    assert_eq!(mock.asked().iter().skip(before).filter(|(_, s)| !s.contains("PushCfg")).count(), 0);
+}
+
+/// A recorder refuses the whole question for one word that it does not know.
+#[tokio::test]
+async fn recordings_are_not_asked_with_words_that_recorders_refuse() {
+    let (_mock, camera) = camera(Model { channels: 2, ..Model::default() }).await;
+    for quality in [Quality::Main, Quality::Sub] {
+        assert_eq!(camera.recordings(1, (2026, 12, 26), quality).await.unwrap().files.len(), 2);
+    }
+    let bad = "<recordType>manual, pir</recordType>";
+    let asked = camera.ask(cmd::FILES_OPEN, None, &format!("<body><FileInfoList>{bad}</FileInfoList></body>")).await;
+    assert!(matches!(asked, Err(Error::Refused(400))));
+}
+
+#[tokio::test]
 async fn quality_is_changed() {
     let (_mock, camera) = camera(Model::default()).await;
     let [main, sub] = camera.qualities(0).await.unwrap();
@@ -235,8 +310,11 @@ async fn what_has_no_page_of_its_own() {
     assert!(camera.set_document(0, "ftp", &[field("Ftp/nothing", "1")]).await.is_err());
     assert!(camera.set_document(0, "ports", &[]).await.is_err());
 
-    camera.set(0, "rtsp", "1").await.unwrap();
-    let all = camera.settings(0).await.unwrap();
+    let to = |id: &str, value: &str| (id.to_owned(), value.to_owned());
+    camera.set_device(&[to("rtsp", "1"), to("https_port", "8443")]).await.unwrap();
+    let ports: Vec<_> = mock.asked().into_iter().rev().take(2).map(|(_, said)| said).collect();
+    assert!(ports.iter().all(|p| !p.contains("OnvifPort")) && !ports[1].contains("<rtspPort>"), "only what changes");
+    let all = camera.device_settings().await.unwrap();
     let on = |id: &str| all.iter().find(|s| s.id == id).map(|s| s.value.clone());
     assert_eq!((on("rtsp").as_deref(), on("onvif").as_deref()), (Some("1"), Some("1")));
     camera.turn(0, Switch::Privacy, true).await.unwrap();
@@ -421,7 +499,7 @@ async fn it_looks_where_and_when_it_is_told() {
     let plans = camera.plans(1).await.unwrap();
     let find =
         |all: &[Plan], task: &str, kind: &str| all.iter().find(|p| p.task == task && p.kind == kind).unwrap().clone();
-    assert_eq!(plans.len(), 4 * 4 + 1);
+    assert_eq!(plans.len(), 6 * 4 + 2);
     assert!(find(&plans, "email", "people").hours.bytes().all(|b| b == b'1'));
     let mut always = find(&plans, "recording", "always");
     always.hours.replace_range(..24, &"1".repeat(24));

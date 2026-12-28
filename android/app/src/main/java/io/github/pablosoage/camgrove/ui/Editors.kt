@@ -1,5 +1,9 @@
 package io.github.pablosoage.camgrove.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.widthIn
 import android.app.TimePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -182,6 +186,7 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     val context = LocalContext.current
     var settings by remember { mutableStateOf<List<Setting>?>(null) }
     var look by remember { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableStateOf("general") }
     val here = Home.info.cameras.firstOrNull { it.id == camera } ?: return@Page
     val device = Home.info.devices.firstOrNull { it.id == here.device }
     LaunchedEffect(look) {
@@ -198,57 +203,86 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
             }
         }
     }
-    Section {
-        Line(
-            stringResource(R.string.section_detection), icon = Icons.Rounded.CenterFocusStrong,
-            onClick = { Navigation.go(Place.Detection(camera)) },
-        )
+    val pages = buildList {
+        addAll(listOf("general", "image", "light", "recording"))
+        if (device?.recorder == false) addAll(listOf("notices", "clock", "network"))
+        add("more")
     }
-    Section {
-        Actions.SWITCHES.forEach { a ->
-            val on = Home.switches[camera]?.get(a) ?: return@forEach
-            val detail = if (Home.lets(here.device, a)) null else stringResource(R.string.general_off)
-            SwitchLine(stringResource(Names.action(a)), on, detail) {
-                Home.scope.launch { context.sayProblems(Home.act(a, it, Target.These(listOf(camera)))) }
-            }
+    Pages(pages, page) { page = it }
+    if (page == "general") {
+        Section {
+            Line(
+                stringResource(R.string.section_detection), icon = Icons.Rounded.CenterFocusStrong,
+                detail = stringResource(R.string.when_it_alerts), onClick = { Navigation.go(Place.Detection(camera)) },
+            )
         }
-    }
-    Qualities(camera)
-    if (settings == null) Text(stringResource(R.string.searching))
-    // Those of the detectors have a page of their own.
-    settings.orEmpty().filter { it.section != "detector" }.groupBy { it.section }.forEach { (section, all) ->
-        Section(stringResource(Names.section(section))) { all.forEach { s -> SettingLine(s) { set(s, it) } } }
-    }
-    Extras(camera, here.device)
-    Health(camera)
-    Section {
-        Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) })
-        if (Home.info.mail) {
-            var asked by remember { mutableStateOf(false) }
-            Line(stringResource(R.string.mail_here), detail = stringResource(R.string.mail_here_detail), onClick = { asked = true })
-            if (asked) {
-                val text = stringResource(R.string.mail_here)
-                Confirm("$text: ${here.name}?", text, { asked = false }) {
-                    Home.scope.launch {
-                        val problem = Home.ask(request("mail_here", camera)).problem
-                        context.say(problem?.let { Names.problem(it) } ?: R.string.done)
-                        Home.refresh()
-                    }
+        Section(stringResource(R.string.section_alarms)) {
+            Actions.SWITCHES.forEach { a ->
+                val on = Home.switches[camera]?.get(a) ?: return@forEach
+                val detail = if (Home.lets(here.device, a)) null else stringResource(R.string.general_off)
+                SwitchLine(stringResource(Names.action(a)), on, detail) {
+                    Home.scope.launch { context.sayProblems(Home.act(a, it, Target.These(listOf(camera)))) }
                 }
             }
         }
-        if (device?.recorder == true) {
+        Health(camera)
+    }
+    if (page == "image") Qualities(camera)
+    if (settings == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    // Those of the detectors have a page of their own.
+    val theirs = if (page == "general") "alerts" else page
+    settings.orEmpty().filter { it.section != "detector" && it.page == theirs }.groupBy { it.section }.forEach { (section, all) ->
+        Section(stringResource(Names.section(section))) {
+            About(section)
+            all.forEach { s -> SettingLine(s) { set(s, it) } }
+        }
+    }
+    if (page == "more") {
+        Extras(camera, here.device)
+        Section { Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(camera)) }) }
+    }
+    if (page == "general" && Home.info.mail) {
+        var asked by remember { mutableStateOf(false) }
+        Section { Line(stringResource(R.string.mail_here), detail = stringResource(R.string.mail_here_detail), onClick = { asked = true }) }
+        if (asked) {
+            val text = stringResource(R.string.mail_here)
+            Confirm("$text: ${here.name}?", text, { asked = false }) {
+                Home.scope.launch {
+                    val problem = Home.ask(request("mail_here", camera)).problem
+                    context.say(problem?.let { Names.problem(it) } ?: R.string.done)
+                    Home.refresh()
+                }
+            }
+        }
+    }
+    if (page == "general" && device?.recorder == true) {
+        Section {
             Line(
                 stringResource(R.string.belongs, device.name), icon = Icons.Rounded.Dns,
                 onClick = { Navigation.go(Place.Device(device.id)) },
             ) { Text(stringResource(R.string.manage)) }
         }
     }
-    if (device != null && !device.recorder) Machine(device)
+    if (device != null && !device.recorder) Machine(device, page)
+}
+
+/** The names of the pages, to go from one to another. */
+@Composable
+fun Pages(all: List<String>, now: String, go: (String) -> Unit) = Row(
+    Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp),
+) {
+    all.forEach { p -> FilterChip(p == now, { go(p) }, { Text(stringResource(Names.page(p))) }) }
+}
+
+/** What has to be known of a section. */
+@Composable
+fun About(section: String) {
+    val text = Names.about(section) ?: return
+    Text(stringResource(text), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
-private fun SettingLine(s: Setting, change: (String) -> Unit) {
+fun SettingLine(s: Setting, change: (String) -> Unit) {
     val name = stringResource(Names.setting(s.id))
     when (s.kind) {
         "on_off" -> SwitchLine(name, s.value == "1") { change(if (it) "1" else "0") }
@@ -256,8 +290,14 @@ private fun SettingLine(s: Setting, change: (String) -> Unit) {
         "choice" -> Choice(name, s.choices.map { it to (Names.choice(it)?.let { c -> stringResource(c) } ?: it) }, s.value, change)
         else -> {
             var editing by remember { mutableStateOf(false) }
-            Line(name, onClick = { editing = true }) { Text(s.value) }
-            if (editing) AskText(name, s.value, { editing = false }, change)
+            val secret = s.kind == "secret"
+            Line(name, onClick = { editing = true }) { Text(if (secret) "••••••" else s.value, Modifier.widthIn(max = 200.dp)) }
+            if (editing) {
+                AskText(
+                    name, s.value, { editing = false }, numbers = s.range.takeIf { s.kind == "number" }, secret = secret,
+                    empty = s.id != "name", done = change,
+                )
+            }
         }
     }
 }

@@ -204,6 +204,10 @@ impl Mock {
 /// On the 1st and the 26th of every month there is something: two files, and somebody in the second.
 fn recordings(cmd: u32, asked: &Element, turn: &mut bool) -> Option<String> {
     let n = |name| asked.number::<u32>(name);
+    // As the real ones: one word that is not known, and all is refused.
+    if asked.get("recordType").is_some_and(|all| all.split(", ").any(|k| matches!(k, "pir" | "cry"))) {
+        return None;
+    }
     let there = matches!(n("day"), Some(1 | 26));
     Some(match cmd {
         cmd::DAYS => {
@@ -213,19 +217,21 @@ fn recordings(cmd: u32, asked: &Element, turn: &mut bool) -> Option<String> {
         // The handle carries the date, for the next question.
         cmd::FILES_OPEN | cmd::MOMENTS_OPEN => {
             *turn = there;
-            let handle = format!("{}-{}-{}", n("year")?, n("month")?, n("day")?);
+            let stream = asked.get("streamType").filter(|s| *s != "0").unwrap_or("mainStream");
+            let handle = format!("{}-{}-{}-{stream}", n("year")?, n("month")?, n("day")?);
             xml::body("FileInfoList", &format!("<handle>{handle}</handle><fileHandle>{handle}</fileHandle>"))
         }
         cmd::FILES_NEXT | cmd::MOMENTS_NEXT => {
-            let date: Vec<u32> =
-                asked.get("handle").or(asked.get("fileHandle"))?.split('-').filter_map(|n| n.parse().ok()).collect();
+            let handle = asked.get("handle").or(asked.get("fileHandle"))?;
+            let stream = handle.rsplit('-').next()?.to_owned();
+            let date: Vec<u32> = handle.split('-').filter_map(|n| n.parse().ok()).collect();
             let date = format!("<year>{}</year><month>{}</month><day>{}</day>", date[0], date[1], date[2]);
             let asked = Element::parse(&format!("<a>{date}</a>")).ok()?;
             let there = std::mem::take(turn);
             let files = if there { vec![((8, 0), (8, 5)), ((18, 30), (18, 42))] } else { Vec::new() };
             let write = |(a, b): &((u32, u32), (u32, u32))| {
                 let times = when_of(&asked, "startTime", *a) + &when_of(&asked, "endTime", *b);
-                format!("<FileInfo><name>f</name><streamType>mainStream</streamType>{times}</FileInfo>")
+                format!("<FileInfo><name>f</name><streamType>{stream}</streamType>{times}</FileInfo>")
             };
             if cmd == cmd::FILES_NEXT {
                 xml::body("FileInfoList", &files.iter().map(write).collect::<String>())
@@ -291,6 +297,8 @@ impl State {
             cmd::PUSH if recorder => task("PushTask", ""),
             cmd::SIREN_ON_ALARM if recorder => task("AudioTask", ""),
             cmd::RECORDING if recorder => task("Record", "Normal"),
+            cmd::BUZZER if recorder => task("BuzzerTask", ""),
+            cmd::FTP if recorder => task("FtpTask", "Normal"),
             cmd::EMAIL => {
                 let always = "1".repeat(7 * 24);
                 xml::body(
@@ -304,23 +312,68 @@ impl State {
             42 => xml::body(
                 "Email",
                 "<smtpServer>smtp.example.com</smtpServer><smtpPort>465</smtpPort><userName>me@example.com</userName>\
-                 <password>secret</password><address1>me@example.com</address1><ssl>1</ssl><interval>30</interval>",
+                 <password>secret</password><address1>me@example.com</address1><address2></address2>\
+                 <address3></address3><sendNickname>Home</sendNickname><attachment>1</attachment>\
+                 <attachmentType>picture</attachmentType><textType>withText</textType><ssl>1</ssl>\
+                 <interval>30</interval>",
             ),
             cmd::PUSH => on_off("PushTask"),
             // Those of the whole recorder.
-            308 | 310 | 314 | 316 if self.model.channels > 1 => {
-                let name = ["RecordEnable", "EmailEnable", "", "PushEnable", "BuzzerEnable"][(get - 308) as usize / 2];
+            308 | 310 | 312 | 314 | 316 if self.model.channels > 1 => {
+                let name = ["RecordEnable", "EmailEnable", "FtpEnable", "PushEnable", "BuzzerEnable"]
+                    [(get - 308) as usize / 2];
                 xml::body(name, "<enable>31</enable><mainSwitch>1</mainSwitch>")
             }
             cmd::SIREN_ON_ALARM => on_off("AudioTask"),
             cmd::RECORDING => on_off("Record"),
             cmd::PRIVACY => xml::body("sleepState", "<sleep>0</sleep>"),
-            cmd::PORTS => xml::body("RtspPort", "<rtspPort>554</rtspPort><enable>0</enable>")
-                .replace("</body>", "<OnvifPort><onvifPort>8000</onvifPort><enable>1</enable></OnvifPort></body>"),
+            cmd::PORTS => xml::body("RtspPort", "<rtspPort>554</rtspPort><enable>0</enable>").replace(
+                "</body>",
+                "<OnvifPort><onvifPort>8000</onvifPort><enable>1</enable></OnvifPort>\
+                 <HttpPort><httpPort>80</httpPort><enable>0</enable></HttpPort>\
+                 <HttpsPort><httpsPort>443</httpsPort><enable>0</enable></HttpsPort></body>",
+            ),
+            38 => xml::body("Ntp", "<enable>1</enable><server>pool.ntp.org</server><port>123</port>"),
+            40 => xml::body(
+                "Ddns",
+                "<enable>0</enable><ddnsType>no-ip</ddnsType><ddnsName></ddnsName><userName></userName><password></password>",
+            ),
+            54 => xml::body(
+                "RecordCfg",
+                "<cycle>1</cycle><recordDelayTime>60</recordDelayTime><preRecordTime>10</preRecordTime>\
+                 <packageTime>60</packageTime>",
+            ),
+            68 => xml::body(
+                "Ftp",
+                "<server></server><port>21</port><nonymous>0</nonymous><remoteDir></remoteDir><userName></userName>\
+                 <password></password><fileLen>100</fileLen><intervals>15</intervals><autoDir>1</autoDir>\
+                 <onlyFtps>0</onlyFtps>",
+            ),
+            76 => xml::body("Dhcp", "<enable>1</enable>").replace(
+                "</body>",
+                "<AutoDns><enable>1</enable></AutoDns><Ip><ip>10.0.0.9</ip><mask>255.255.255.0</mask>\
+                 <mac>02:00:00:00:00:01</mac><gateway>10.0.0.1</gateway></Ip>\
+                 <Dns><dns1>10.0.0.1</dns1><dns2></dns2></Dns></body>",
+            ),
+            97 => xml::body("Upnp", "<enable>0</enable>"),
+            101 => xml::body(
+                "AutoReboot",
+                "<enable>1</enable><weekDay>Sunday</weekDay><hour>2</hour><minute>0</minute><second>0</second>",
+            ),
+            106 => xml::body(
+                "Dst",
+                "<enable>1</enable><offset>1</offset><startMonth>3</startMonth><startWeekIndex>5</startWeekIndex>\
+                 <startWeekday>Sunday</startWeekday><startHour>2</startHour><startMinute>0</startMinute>\
+                 <endMonth>10</endMonth><endWeekIndex>5</endWeekIndex><endWeekday>Sunday</endWeekday>\
+                 <endHour>3</endHour><endMinute>0</endMinute>",
+            ),
+            195 => xml::body("AutoUpdate", "<enable>1</enable>"),
+            363 => xml::body("PushCfg", "<interval>20</interval>"),
             70 => xml::body("Ftp", "<server>10.0.0.5</server><port>21</port><enable>0</enable>"),
             289 => xml::body(
                 "FloodlightTask",
-                "<alarmMode>1</alarmMode><enable>1</enable><brightness_cur>80</brightness_cur><duration>60</duration>",
+                "<alarmMode>1</alarmMode><enable>1</enable><brightness_cur>80</brightness_cur><duration>60</duration>\
+                 <schedule><startHour>18</startHour><startMin>0</startMin><endHour>6</endHour><endMin>0</endMin></schedule>",
             ),
             cmd::WATCH_POINT => xml::body("PtzGuard", "<benable>0</benable><bvalid>1</bvalid><timeout>60</timeout>"),
             cmd::CHIMES => xml::body(
@@ -339,7 +392,13 @@ impl State {
                     1 => self.model.name.clone(),
                     _ => format!("{} {}", self.model.name, channel + 1),
                 };
-                xml::body("OsdChannelName", &format!("<channelId>{channel}</channelId>\n<name>{name}</name>"))
+                xml::body(
+                    "OsdChannelName",
+                    &format!(
+                        "<channelId>{channel}</channelId>\n<name>{name}</name><enable>1</enable>\
+                         <topLeftX>65536</topLeftX><topLeftY>65536</topLeftY><enWatermark>1</enWatermark>"
+                    ),
+                )
             }
             cmd::VERSION => xml::body(
                 "VersionInfo",
@@ -364,7 +423,16 @@ impl State {
                      <saturation>128</saturation><sharpen>100</sharpen>"
                 ),
             )
-            .replace("</body>", "<InputAdvanceCfg><DayNight><mode>auto</mode></DayNight></InputAdvanceCfg></body>"),
+            .replace(
+                "</body>",
+                "<InputAdvanceCfg><PowerLineFrequency><mode>50hz</mode></PowerLineFrequency>\
+                 <Exposure><mode>auto</mode><Gainctl><defMin>1</defMin><defMax>100</defMax><curMin>1</curMin>\
+                 <curMax>62</curMax></Gainctl></Exposure><Scene><mode>auto</mode><Redgain><min>0</min><max>255</max>\
+                 <cur>128</cur></Redgain></Scene><DayNight><mode>auto</mode></DayNight><BLC><enable>0</enable>\
+                 <mode>backLight</mode><backlight><min>0</min><max>255</max><cur>128</cur></backlight></BLC>\
+                 <mirror>0</mirror><flip>0</flip><nr3d><value>high</value><enable>1</enable></nr3d>\
+                 </InputAdvanceCfg></body>",
+            ),
             208 => xml::body("LedState", "<channelId>0</channelId><state>auto</state><lightState>open</lightState>"),
             264 => xml::body("AudioCfg", "<channelId>0</channelId><volume>80</volume>"),
             46 if recorder => xml::body(
@@ -449,7 +517,8 @@ impl State {
             cmd::TIME => xml::body(
                 "SystemGeneral",
                 &format!(
-                    "<timeZone>-3600</timeZone><osdFormat>DMY</osdFormat><timeFormat>0</timeFormat><year>2020</year>\
+                    "<timeZone>-3600</timeZone><osdFormat>DMY</osdFormat><timeFormat>0</timeFormat>\
+                 <loginLock>1</loginLock><lockTime>300</lockTime><allowedTimes>10</allowedTimes><year>2020</year>\
                  <month>1</month><day>1</day><hour>0</hour><minute>0</minute><second>0</second>\
                  <deviceName>{}</deviceName>",
                     self.model.name
@@ -723,7 +792,10 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                 }
                 cmd::DAYS | cmd::FILES_OPEN | cmd::FILES_NEXT | cmd::MOMENTS_OPEN | cmd::MOMENTS_NEXT => {
                     let answer = recordings(cmd, &Element::parse(&body)?, &mut search);
-                    packet(cmd, id, 200, &[], &sealed(&answer.unwrap_or_default()))
+                    match answer {
+                        Some(answer) => packet(cmd, id, 200, &[], &sealed(&answer)),
+                        None => packet(cmd, id, 400, &[], &[]),
+                    }
                 }
                 cmd::FILES_CLOSE | cmd::MOMENTS_CLOSE | cmd::TALK_START | cmd::TALK_STOP => {
                     packet(cmd, id, 200, &[], &[])
@@ -748,7 +820,10 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                         cmd::SET_PUSH => Some(cmd::PUSH),
                         cmd::SET_SIREN_ON_ALARM => Some(cmd::SIREN_ON_ALARM),
                         cmd::SET_RECORDING => Some(cmd::RECORDING),
-                        25 | 45 | 47 | 209 | 265 | 309 | 311 | 315 | 317 => Some(cmd ^ if cmd == 25 { 3 } else { 1 }),
+                        25 | 45 | 47 | 209 | 265 | 309 | 311 | 313 | 315 | 317 => {
+                            Some(cmd ^ if cmd == 25 { 3 } else { 1 })
+                        }
+                        100 => Some(101),
                         343 => Some(of_kind(&body)),
                         cmd::FORMAT | cmd::TRY_EMAIL => None,
                         cmd::SET_ENCODING => Some(cmd::ENCODING),
@@ -779,7 +854,9 @@ async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, state: Arc<State>) -
                             let mut ports = Element::parse(&state.setting(cmd::PORTS, channel).unwrap_or_default())?;
                             for new in Element::parse(&body)?.children {
                                 if let Some(port) = ports.find_mut(&new.name) {
-                                    port.set("enable", new.get("enable").unwrap_or("0"));
+                                    for value in &new.children {
+                                        port.set(&value.name, &value.text);
+                                    }
                                 }
                             }
                             state.settings.lock().unwrap().insert((cmd::PORTS, channel), ports.document());

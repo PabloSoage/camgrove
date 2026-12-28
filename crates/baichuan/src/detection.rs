@@ -186,11 +186,13 @@ fn sizes(document: &Element) -> Option<Sizes> {
 }
 
 /// What records, warns or sounds, and the messages that read and write when.
-const TASKS: [(&str, (u32, u32)); 4] = [
+const TASKS: [(&str, (u32, u32)); 6] = [
     ("recording", (cmd::RECORDING, cmd::SET_RECORDING)),
     ("email", (cmd::EMAIL, cmd::SET_EMAIL)),
     ("push", (cmd::PUSH, cmd::SET_PUSH)),
     ("siren_on_alarm", (cmd::SIREN_ON_ALARM, cmd::SET_SIREN_ON_ALARM)),
+    ("buzzer", (cmd::BUZZER, cmd::SET_BUZZER)),
+    ("ftp", (cmd::FTP, cmd::SET_FTP)),
 ];
 
 fn known_as(word: &str) -> &str {

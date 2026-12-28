@@ -1,5 +1,7 @@
 package io.github.pablosoage.camgrove.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +106,7 @@ private fun icon(what: String) = when (what) {
 @Composable
 fun RecordingsScreen(camera: String) = Page(stringResource(R.string.recordings) + " · " + Home.info.name(camera), scroll = false) {
     var day by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    var only by rememberSaveable { mutableStateOf<String?>(null) }
     val date = LocalDate.parse(day)
     val month = YearMonth.from(date)
     val days by produceState<List<Int>?>(null, month) {
@@ -148,13 +151,25 @@ fun RecordingsScreen(camera: String) = Page(stringResource(R.string.recordings) 
     }
     Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)), style = MaterialTheme.typography.titleMedium)
     val now = found
+    val kinds = Seen.ORDER.filter { k -> now?.events.orEmpty().any { k in it.seen } }
+    // In a day of a busy street there are hundreds.
+    if (kinds.size > 1) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            (listOf(null) + kinds).forEach { k ->
+                FilterChip(
+                    k == only.takeIf { it in kinds }, { only = k },
+                    { Text(stringResource(if (k == null) R.string.all else Names.seen(k))) },
+                )
+            }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (now == null) item { Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator() } }
         if (now?.problem != null) item { Problem(stringResource(Names.problem(now.problem))) }
         if (now != null && now.problem == null && now.files.isEmpty() && now.events.isEmpty()) {
             item { Text(stringResource(R.string.nothing_recorded), Modifier.padding(24.dp)) }
         }
-        items(now?.events.orEmpty()) { PieceRow(camera, it) }
+        items(now?.events.orEmpty().filter { only !in kinds || only in it.seen }) { PieceRow(camera, it) }
         if (now?.files?.isNotEmpty() == true) {
             item { Text(stringResource(R.string.whole_files), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium) }
         }
@@ -188,6 +203,8 @@ fun RecordedScreen(camera: String, start: String, end: String) {
     val length = remember(start, end) { Duration.between(first, LocalDateTime.parse(end)).toMillis().coerceAtLeast(1000) }
     var from by rememberSaveable { mutableLongStateOf(0) }
     var again by remember { mutableIntStateOf(0) }
+    // The light one comes sooner from outside, and to old phones.
+    var best by rememberSaveable { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
     var sound by rememberSaveable { mutableStateOf(true) }
     var speed by rememberSaveable { mutableIntStateOf(100) }
@@ -203,7 +220,7 @@ fun RecordedScreen(camera: String, start: String, end: String) {
     val at = (from + state.at).coerceAtMost(length)
     val video = @Composable { modifier: Modifier ->
         key(from, again) {
-            Video(camera, first.plusSeconds(from / 1000).format(MOMENT) + "/" + end, true, sound && speed == 100, modifier, onView = { view = it }, onTap = { paused = !paused }) { state = it }
+            Video(camera, first.plusSeconds(from / 1000).format(MOMENT) + "/" + end, best, sound && speed == 100, modifier, onView = { view = it }, onTap = { paused = !paused }) { state = it }
         }
     }
     if (wide) return video(Modifier.fillMaxSize())
@@ -267,9 +284,22 @@ fun RecordedScreen(camera: String, start: String, end: String) {
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            listOf(false to R.string.fluid, true to R.string.best).forEach { (which, name) ->
+                FilterChip(best == which, {
+                    if (best != which) {
+                        from = at / 1000 * 1000
+                        state = Playing()
+                        best = which
+                        again++
+                    }
+                }, { Text(stringResource(name)) })
+            }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             listOf(50, 100, 200, 400, 800).forEach { s ->
                 FilterChip(speed == s, { speed = s }, { Text(if (s < 100) "½×" else "${s / 100}×") })
             }
         }
+        Text(stringResource(R.string.quality_detail), Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
     }
 }

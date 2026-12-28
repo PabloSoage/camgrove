@@ -1,5 +1,6 @@
 package io.github.pablosoage.camgrove.ui
 
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.activity.compose.LocalActivity
 import io.github.pablosoage.camgrove.Lock
 import io.github.pablosoage.camgrove.quietly
@@ -241,14 +242,32 @@ fun AlertModesScreen() = Page(stringResource(R.string.how_to_alert)) {
 }
 
 @Composable
-fun AskText(title: String, start: String = "", close: () -> Unit, done: (String) -> Unit) {
+fun AskText(
+    title: String,
+    start: String = "",
+    close: () -> Unit,
+    /** The numbers that it can be, if it is one. */
+    numbers: IntRange? = null,
+    secret: Boolean = false,
+    /** Whether there can be nothing. */
+    empty: Boolean = false,
+    done: (String) -> Unit,
+) {
     var text by remember { mutableStateOf(start) }
+    val good = if (numbers == null) empty || text.isNotBlank() else text.trim().toIntOrNull()?.let { it in numbers } == true
+    val keyboard = if (numbers != null) KeyboardType.Number else if (secret) KeyboardType.Password else KeyboardType.Text
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+        text = {
+            OutlinedTextField(
+                text, { text = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                supportingText = if (secret) ({ Text(stringResource(R.string.password_kept)) }) else numbers?.let { { Text("${it.first} – ${it.last}") } },
+            )
+        },
         confirmButton = {
-            Button({ close(); done(text.trim()) }, enabled = text.isNotBlank()) { Text(stringResource(R.string.save)) }
+            Button({ close(); done(text.trim()) }, enabled = good) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
     )

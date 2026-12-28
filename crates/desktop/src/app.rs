@@ -51,7 +51,11 @@ enum Page {
 /// What is known of the camera whose page is open.
 #[derive(Default)]
 struct About {
+    /// Which of the pages of its settings is seen. None is the first.
+    tab: String,
     settings: Option<Vec<Setting>>,
+    /// Those of the whole device, and as the device has them.
+    of_device: (Option<Vec<Setting>>, Vec<Setting>),
     encodings: Option<Encodings>,
     qualities: [Vec<Encoding>; 2],
     health: Option<Health>,
@@ -88,6 +92,10 @@ struct Calendar {
     day: i8,
     days: Vec<u8>,
     found: Option<Recordings>,
+    /// Whether the best quality is watched, and not the one that comes sooner.
+    best: bool,
+    /// The only thing that is listed, if it is not everything.
+    only: Option<String>,
 }
 
 pub struct App {
@@ -163,6 +171,8 @@ pub fn action_text(a: Action) -> &'static str {
         Action::Recording => t("action_recording"),
         Action::Push => t("action_push"),
         Action::Privacy => t("action_privacy"),
+        Action::Buzzer => t("action_buzzer"),
+        Action::Ftp => t("action_ftp"),
     }
 }
 
@@ -248,6 +258,8 @@ impl App {
                 day: today.day(),
                 days: Vec::new(),
                 found: None,
+                best: false,
+                only: None,
             },
             message: None,
             sirens: None,

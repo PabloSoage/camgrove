@@ -1,5 +1,8 @@
 package io.github.pablosoage.camgrove.ui
 
+import io.github.pablosoage.camgrove.Setting
+import androidx.compose.runtime.saveable.rememberSaveable
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,11 +48,25 @@ import org.json.JSONObject
 /** An NVR: its cameras, its switches, its disks and who enters it. */
 @Composable
 fun DeviceScreen(id: String) = Page(Home.info.device(id)?.name.orEmpty()) {
-    val context = LocalContext.current
     val device = Home.info.device(id) ?: return@Page
     val cameras = Home.info.cameras.filter { it.device == id }
-    var removing by remember { mutableStateOf<Camera?>(null) }
     device.problem?.let { Problem(stringResource(Names.problem(it))) }
+    var page by rememberSaveable { mutableStateOf("general") }
+    Pages(listOf("general", "notices", "clock", "network", "more"), page) { page = it }
+    if (page == "general") Cameras(device, cameras)
+    Machine(device, page)
+    // Its documents are asked for through a camera that is connected.
+    if (page == "more") {
+        val through = (cameras.firstOrNull { it.online } ?: cameras.firstOrNull())?.id ?: "$id/0"
+        Section { Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(through)) }) }
+    }
+}
+
+@Composable
+private fun Cameras(device: Device, cameras: List<Camera>) {
+    val context = LocalContext.current
+    val id = device.id
+    var removing by remember { mutableStateOf<Camera?>(null) }
     Section(stringResource(R.string.cameras)) {
         cameras.forEach { c ->
             Line(
@@ -94,18 +111,69 @@ fun DeviceScreen(id: String) = Page(Home.info.device(id)?.name.orEmpty()) {
             }
         }
     }
-    Machine(device)
-    // Its documents are asked for through a camera that is connected.
-    if (device.recorder) {
-        val through = (cameras.firstOrNull { it.online } ?: cameras.firstOrNull())?.id ?: "$id/0"
-        Section { Line(stringResource(R.string.advanced), onClick = { Navigation.go(Place.Documents(through)) }) }
+}
+
+/** The settings of a whole device, and as it has them. */
+private class OfDevice(private val id: String) {
+    var all by mutableStateOf<List<Setting>?>(null)
+    var sent by mutableStateOf<List<Setting>>(emptyList())
+
+    suspend fun look(context: Context) {
+        val answer = Home.ask(request("device_settings", id))
+        answer.problem?.let { context.say(Names.problem(it)) }
+        sent = (answer.value as? JSONArray)?.takeIf { answer.kind == "settings" }?.objects()?.map(Setting::parse).orEmpty()
+        all = sent
+    }
+
+    fun edit(s: Setting, value: String) {
+        all = all?.map { if (it.id == s.id) it.copy(value = value) else it }
+    }
+
+    fun changed(section: String) = all.orEmpty().filter { s -> s.section == section && sent.any { it.id == s.id && it.value != s.value } }
+
+    fun save(context: Context, changes: List<Setting>) = Home.scope.launch {
+        val problem = Home.ask(request("set_device", id, JSONArray(changes.map { JSONArray(listOf(it.id, it.value)) }))).problem
+        context.say(problem?.let { Names.problem(it) } ?: R.string.done)
+        look(context)
+    }
+}
+
+@Composable
+private fun DeviceSettings(of: OfDevice, page: String) {
+    val context = LocalContext.current
+    val all = of.all ?: return LinearProgressIndicator(Modifier.fillMaxWidth())
+    var asked by remember { mutableStateOf<List<Setting>?>(null) }
+    all.filter { it.page == page }.groupBy { it.section }.forEach { (section, ours) ->
+        Section(stringResource(Names.section(section))) {
+            About(section)
+            ours.forEach { s ->
+                SettingLine(s) {
+                    of.edit(s, it)
+                    if (!s.together && it != s.value) of.save(context, listOf(s.copy(value = it)))
+                }
+            }
+            if (ours[0].together) {
+                val new = of.changed(section)
+                // This one is asked twice: with a mistake, somebody has to go to where the device is.
+                Button(
+                    { if (section == "network") asked = new else of.save(context, new) },
+                    Modifier.fillMaxWidth().padding(16.dp, 8.dp), enabled = new.isNotEmpty(),
+                ) { Text(stringResource(R.string.save)) }
+                if (new.isNotEmpty()) Text(stringResource(R.string.unsaved), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    asked?.let { new ->
+        Confirm(stringResource(R.string.about_network), stringResource(R.string.change_network), { asked = null }) { of.save(context, new) }
     }
 }
 
 /** What is of the whole of a device, also when it is only a camera. */
 @Composable
-fun Machine(device: Device) {
+fun Machine(device: Device, page: String) {
     val context = LocalContext.current
+    val settings = remember(device.id) { OfDevice(device.id) }
+    LaunchedEffect(settings) { settings.look(context) }
     var look by remember { mutableIntStateOf(0) }
     var disks by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var formatting by remember { mutableStateOf<Int?>(null) }
@@ -119,7 +187,8 @@ fun Machine(device: Device) {
         context.say(Home.ask(request).problem?.let { Names.problem(it) } ?: good)
         then()
     }
-    if (disks.isNotEmpty()) {
+    if (page in listOf("notices", "clock", "network")) DeviceSettings(settings, page)
+    if (page == "general" && disks.isNotEmpty()) {
         Section(stringResource(R.string.disks)) {
             disks.forEach { d ->
                 val (number, size, free) = Triple(d.getInt("number"), d.getLong("size"), d.getLong("free"))
@@ -137,13 +206,13 @@ fun Machine(device: Device) {
     formatting?.let { n ->
         FormatDialog({ formatting = null }) { order(request("format", device.id, n), R.string.format_done) { look++ } }
     }
-    Section {
+    if (page == "notices") Section {
         Line(
             stringResource(R.string.email_test), detail = stringResource(R.string.email_test_detail), icon = Icons.Rounded.Email,
             onClick = { order(request("try_email", device.id), R.string.email_sent) },
         )
     }
-    Section(stringResource(R.string.section_access)) {
+    if (page == "network") Section {
         // Its only address may be its number: there is nothing to go back to.
         val only = device.host.matches(Regex("[A-Z0-9]{16}"))
         SwitchLine(stringResource(R.string.anywhere), device.anywhere, stringResource(R.string.anywhere_detail), enabled = !only) { on ->
@@ -151,7 +220,7 @@ fun Machine(device: Device) {
         }
         Line(stringResource(R.string.users), onClick = { Navigation.go(Place.Users(device.id)) })
     }
-    Section("${device.model} · ${device.firmware}") {
+    if (page == "general") Section("${device.model} · ${device.firmware}") {
         Line(stringResource(R.string.name), onClick = { naming = true }, icon = Icons.Rounded.Edit) { Text(device.name) }
         Line(stringResource(R.string.set_clock), onClick = { order(request("maintain", device.id, "set_clock")) })
         listOf(R.string.reboot to "reboot", R.string.update_camera to "update").forEach { (text, what) ->

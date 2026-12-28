@@ -168,6 +168,13 @@ enum What {
         /// What to put in it.
         value: Option<String>,
     },
+    /// Every setting of a whole device: its mail, its clock, its network... Or change some.
+    Device {
+        /// The device, as it is before the `/` of its cameras.
+        device: String,
+        /// What to change, as `name=value`. What goes together is sent together. A password is written after `=` too.
+        change: Vec<String>,
+    },
     /// What a camera looks for and how, or change it.
     Detection {
         /// The camera.
@@ -331,6 +338,12 @@ enum What2 {
     Push,
     /// Recording.
     Recording,
+    /// Neither looking nor listening.
+    Privacy,
+    /// The buzzer of the recorder when something is seen.
+    Buzzer,
+    /// Leaving videos and photos in an FTP server.
+    Ftp,
 }
 
 impl From<What2> for Action {
@@ -342,7 +355,24 @@ impl From<What2> for Action {
             What2::Email => Self::Email,
             What2::Push => Self::Push,
             What2::Recording => Self::Recording,
+            What2::Privacy => Self::Privacy,
+            What2::Buzzer => Self::Buzzer,
+            What2::Ftp => Self::Ftp,
         }
+    }
+}
+
+fn show_settings(answer: Response) {
+    let Response::Settings(all) = answer else { return };
+    for s in all {
+        let can = match s.kind {
+            Kind::OnOff => "0 or 1".to_owned(),
+            Kind::Range(from, to) | Kind::Number(from, to) => format!("{from} to {to}"),
+            Kind::Choice(all) => all.join(", "),
+            Kind::Text => "text".to_owned(),
+            Kind::Secret => "a password: what it has is not told".to_owned(),
+        };
+        println!("{}.{} = {}  ({can})", s.section, s.id, s.value);
     }
 }
 
@@ -489,17 +519,15 @@ async fn run(cli: Cli) -> Result {
             drop(ask(&home, Request::Set(camera, name, value)).await?);
         }
         What::Settings { camera, .. } => {
-            if let Response::Settings(all) = ask(&home, Request::Settings(camera)).await? {
-                for s in all {
-                    let can = match s.kind {
-                        Kind::OnOff => "0 or 1".to_owned(),
-                        Kind::Range(from, to) => format!("{from} to {to}"),
-                        Kind::Choice(all) => all.join(", "),
-                        Kind::Text => "text".to_owned(),
-                    };
-                    println!("{}.{} = {}  ({can})", s.section, s.id, s.value);
-                }
-            }
+            show_settings(ask(&home, Request::Settings(camera)).await?);
+        }
+        What::Device { device, change } if change.is_empty() => {
+            show_settings(ask(&home, Request::DeviceSettings(device)).await?);
+        }
+        What::Device { device, change } => {
+            let one = |c: &String| c.split_once('=').map(|(name, value)| (name.to_owned(), value.to_owned()));
+            let change: Option<Vec<_>> = change.iter().map(one).collect();
+            ask(&home, Request::SetDevice(device, change.ok_or("it is written name=value")?)).await?;
         }
         What::Detection { camera, copy_to, .. } if !copy_to.is_empty() => {
             done(ask(&home, Request::CopyDetection(camera, Target::These(copy_to))).await?)?;

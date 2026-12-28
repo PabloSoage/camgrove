@@ -147,9 +147,17 @@ pub enum Action {
     Recording,
     /// Neither look nor listen: for when one is at home.
     Privacy,
+    /// Sound the buzzer of the recorder when something is seen.
+    Buzzer,
+    /// Leave videos and photos in the user's own FTP server.
+    Ftp,
 }
 
 impl Action {
+    /// Those that stay on or off.
+    pub const LASTING: [Self; 7] =
+        [Self::SirenOnAlarm, Self::Email, Self::Push, Self::Recording, Self::Privacy, Self::Buzzer, Self::Ftp];
+
     /// The setting it changes, if it is one that stays.
     pub fn switch(self) -> Option<Switch> {
         match self {
@@ -158,6 +166,8 @@ impl Action {
             Self::Push => Some(Switch::Push),
             Self::Recording => Some(Switch::Recording),
             Self::Privacy => Some(Switch::Privacy),
+            Self::Buzzer => Some(Switch::Buzzer),
+            Self::Ftp => Some(Switch::Ftp),
             Self::Siren | Self::Spotlight => None,
         }
     }
@@ -192,6 +202,10 @@ pub enum Request {
     Settings(CameraId),
     /// Changes a setting: its name and its value.
     Set(CameraId, String, String),
+    /// The settings of a whole device: its mail, its clock, its network... Answers [`Response::Settings`].
+    DeviceSettings(String),
+    /// Changes some of them at once: their names and their values.
+    SetDevice(String, Vec<(String, String)>),
     /// Battery, signal and disk. Answers [`Response::Health`].
     Health(CameraId),
     /// Turns the camera, or stops it. The speed goes from 1 to 64.

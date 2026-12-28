@@ -93,17 +93,42 @@ fun DetectionScreen(camera: String) = Page("${stringResource(R.string.section_de
     }
     val detectors = all ?: return@Page LinearProgressIndicator(Modifier.fillMaxWidth())
     if (detectors.isEmpty()) return@Page Text(stringResource(R.string.no_detectors))
+    fun change(which: JSONObject, change: JSONObject.() -> Unit) {
+        val new = which.with(change)
+        all = detectors.map { if (it === which) new else it }
+        send("set_detector", new)
+    }
+    // How much it takes for each thing, and for how long: what is most changed, all together.
+    Section(stringResource(R.string.when_it_alerts)) {
+        listOf(R.string.sensitivity to R.string.sensitivity_detail, R.string.alarm_delay to R.string.alarm_delay_detail).forEach { (name, detail) ->
+            Text(
+                "${stringResource(name)}: ${stringResource(detail)}", Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        detectors.forEach { d ->
+            val what = d.getString("kind")
+            Text(
+                stringResource(Names.kind(what)), Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp),
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+            )
+            val least = if (what == Seen.MOTION) 1 else 0
+            RangeLine(stringResource(R.string.sensitivity), d.getInt("sensitivity"), least..d.getInt("most")) { change(d) { put("sensitivity", it) } }
+            if (d.isNull("seconds")) {
+                Text(stringResource(R.string.motion_no_delay), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+            } else {
+                RangeLine(stringResource(R.string.alarm_delay), d.getInt("seconds"), 0..8) { change(d) { put("seconds", it) } }
+            }
+        }
+    }
+    Text(stringResource(R.string.where_and_when), style = MaterialTheme.typography.titleMedium)
     Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         detectors.map { it.getString("kind") }.forEach { k ->
             FilterChip(k == kind, { kind = k }, { Text(stringResource(Names.kind(k))) })
         }
     }
     val now = detectors.firstOrNull { it.getString("kind") == kind } ?: detectors[0]
-    fun set(change: JSONObject.() -> Unit) {
-        val new = now.with(change)
-        all = detectors.map { if (it === now) new else it }
-        send("set_detector", new)
-    }
+    fun set(change: JSONObject.() -> Unit) = change(now, change)
     if (!now.isNull("zone")) {
         val zone = now.getJSONObject("zone")
         val before = first.firstOrNull { it.getString("kind") == kind }?.optJSONObject("zone")?.getString("cells")
@@ -113,14 +138,8 @@ fun DetectionScreen(camera: String) = Page("${stringResource(R.string.section_de
             }
         }
     }
-    Section(stringResource(R.string.how_it_looks)) {
-        val least = if (kind == Seen.MOTION) 1 else 0
-        RangeLine(stringResource(R.string.sensitivity), now.getInt("sensitivity"), least..now.getInt("most")) { set { put("sensitivity", it) } }
-        Text(stringResource(R.string.sensitivity_detail), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-        if (!now.isNull("seconds")) {
-            RangeLine(stringResource(R.string.seconds_there), now.getInt("seconds"), 0..8) { set { put("seconds", it) } }
-        }
-        now.optJSONObject("sizes")?.let { sizes ->
+    now.optJSONObject("sizes")?.let { sizes ->
+        Section(stringResource(R.string.how_it_looks)) {
             listOf("min" to R.string.smallest, "max" to R.string.largest).forEach { (end, title) ->
                 listOf(R.string.wide, R.string.high).forEachIndexed { i, side ->
                     val name = "${stringResource(title)}: ${stringResource(side).lowercase()}"
@@ -129,7 +148,6 @@ fun DetectionScreen(camera: String) = Page("${stringResource(R.string.section_de
                     }
                 }
             }
-            Text(stringResource(R.string.size_detail), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
     val ours = plans.filter { p -> p.getString("kind").let { it == kind || (kind == Seen.MOTION && it == "always") } }

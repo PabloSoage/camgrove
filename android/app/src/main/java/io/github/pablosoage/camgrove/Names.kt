@@ -46,9 +46,6 @@ object Names {
         "tracking" to R.string.set_tracking,
         "tracking_back_after_lost" to R.string.set_tracking_back_after_lost,
         "tracking_back_after_still" to R.string.set_tracking_back_after_still,
-        "recording_after_seconds" to R.string.set_recording_after_seconds,
-        "recording_file_minutes" to R.string.set_recording_file_minutes,
-        "overwrite" to R.string.set_overwrite,
         "spotlight_mode" to R.string.set_spotlight_mode,
         "spotlight_alarm" to R.string.set_spotlight_alarm,
         "spotlight_alarm_mode" to R.string.set_spotlight_alarm_mode,
@@ -57,13 +54,111 @@ object Names {
         "pre_recording" to R.string.set_pre_recording,
         "pre_recording_seconds" to R.string.set_pre_recording_seconds,
         "pre_recording_battery" to R.string.set_pre_recording_battery,
-        "ftp" to R.string.set_ftp,
         "battery_mode" to R.string.set_battery_mode,
         "rtsp" to R.string.set_rtsp,
         "onvif" to R.string.set_onvif,
         "rtmp" to R.string.set_rtmp,
         "http" to R.string.set_http,
         "https" to R.string.set_https,
+        "mirror" to R.string.set_mirror,
+        "flip" to R.string.set_flip,
+        "anti_flicker" to R.string.set_anti_flicker,
+        "less_noise" to R.string.set_less_noise,
+        "gain_least" to R.string.set_gain_least,
+        "gain_most" to R.string.set_gain_most,
+        "shutter_least" to R.string.set_shutter_least,
+        "shutter_most" to R.string.set_shutter_most,
+        "backlight" to R.string.set_backlight,
+        "backlight_level" to R.string.set_backlight_level,
+        "dynamic_range_level" to R.string.set_dynamic_range_level,
+        "white_balance" to R.string.set_white_balance,
+        "white_red" to R.string.set_white_red,
+        "white_blue" to R.string.set_white_blue,
+        "day_light" to R.string.set_day_light,
+        "day_light_bright" to R.string.set_day_light_bright,
+        "day_light_dark" to R.string.set_day_light_dark,
+        "night_light" to R.string.set_night_light,
+        "night_light_bright" to R.string.set_night_light_bright,
+        "night_light_dark" to R.string.set_night_light_dark,
+        "night_color_light" to R.string.set_night_color_light,
+        "night_color_light_bright" to R.string.set_night_color_light_bright,
+        "night_color_light_dark" to R.string.set_night_color_light_dark,
+        "name_place" to R.string.set_name_place,
+        "time_place" to R.string.set_time_place,
+        "watermark" to R.string.set_watermark,
+        "text_background" to R.string.set_text_background,
+        "spotlight_from" to R.string.set_spotlight_from,
+        "spotlight_until" to R.string.set_spotlight_until,
+        "spotlight_live" to R.string.set_spotlight_live,
+        "spotlight_alarm_from" to R.string.set_spotlight_alarm_from,
+        "spotlight_alarm_until" to R.string.set_spotlight_alarm_until,
+        "recording_after" to R.string.set_recording_after,
+        "recording_file" to R.string.set_recording_file,
+        "keep_recordings" to R.string.set_keep_recordings,
+        "main_codec" to R.string.set_main_codec,
+        "sub_codec" to R.string.set_sub_codec,
+        "mail_server" to R.string.set_mail_server,
+        "mail_port" to R.string.set_mail_port,
+        "mail_ssl" to R.string.set_mail_ssl,
+        "mail_user" to R.string.set_mail_user,
+        "mail_password" to R.string.set_mail_password,
+        "mail_sender" to R.string.set_mail_sender,
+        "mail_to_1" to R.string.set_mail_to_1,
+        "mail_to_2" to R.string.set_mail_to_2,
+        "mail_to_3" to R.string.set_mail_to_3,
+        "mail_content" to R.string.set_mail_content,
+        "mail_every" to R.string.set_mail_every,
+        "push_every" to R.string.set_push_every,
+        "time_zone" to R.string.set_time_zone,
+        "date_format" to R.string.set_date_format,
+        "hour_format" to R.string.set_hour_format,
+        "clock_by_itself" to R.string.set_clock_by_itself,
+        "clock_server" to R.string.set_clock_server,
+        "summer_time" to R.string.set_summer_time,
+        "summer_offset" to R.string.set_summer_offset,
+        "summer_from_month" to R.string.set_summer_from_month,
+        "summer_from_week" to R.string.set_summer_from_week,
+        "summer_from_day" to R.string.set_summer_from_day,
+        "summer_from_hour" to R.string.set_summer_from_hour,
+        "summer_until_month" to R.string.set_summer_until_month,
+        "summer_until_week" to R.string.set_summer_until_week,
+        "summer_until_day" to R.string.set_summer_until_day,
+        "summer_until_hour" to R.string.set_summer_until_hour,
+        "restart" to R.string.set_restart,
+        "restart_day" to R.string.set_restart_day,
+        "restart_hour" to R.string.set_restart_hour,
+        "update_by_itself" to R.string.set_update_by_itself,
+        "login_lock" to R.string.set_login_lock,
+        "login_tries" to R.string.set_login_tries,
+        "login_lock_time" to R.string.set_login_lock_time,
+        "dhcp" to R.string.set_dhcp,
+        "ip" to R.string.set_ip,
+        "ip_mask" to R.string.set_ip_mask,
+        "ip_gateway" to R.string.set_ip_gateway,
+        "dns_auto" to R.string.set_dns_auto,
+        "dns_1" to R.string.set_dns_1,
+        "dns_2" to R.string.set_dns_2,
+        "http_port" to R.string.set_http_port,
+        "https_port" to R.string.set_https_port,
+        "rtsp_port" to R.string.set_rtsp_port,
+        "rtmp_port" to R.string.set_rtmp_port,
+        "onvif_port" to R.string.set_onvif_port,
+        "router_ports" to R.string.set_router_ports,
+        "domain" to R.string.set_domain,
+        "domain_service" to R.string.set_domain_service,
+        "domain_name" to R.string.set_domain_name,
+        "domain_user" to R.string.set_domain_user,
+        "domain_password" to R.string.set_domain_password,
+        "ftp_server" to R.string.set_ftp_server,
+        "ftp_port" to R.string.set_ftp_port,
+        "ftp_anonymous" to R.string.set_ftp_anonymous,
+        "ftp_user" to R.string.set_ftp_user,
+        "ftp_password" to R.string.set_ftp_password,
+        "ftp_folder" to R.string.set_ftp_folder,
+        "ftp_folder_per_day" to R.string.set_ftp_folder_per_day,
+        "ftp_file_size" to R.string.set_ftp_file_size,
+        "ftp_every" to R.string.set_ftp_every,
+        "ftp_only_secure" to R.string.set_ftp_only_secure,
     )
     private val CHOICES = mapOf(
         "auto" to R.string.choice_auto,
@@ -89,6 +184,48 @@ object Names {
         "preRecordMode" to R.string.choice_preRecordMode,
         "lowFpsRecordMode" to R.string.choice_lowFpsRecordMode,
         "diyMode" to R.string.choice_diyMode,
+        "outdoor" to R.string.choice_outdoor,
+        "off" to R.string.choice_off,
+        "backLight" to R.string.choice_backLight,
+        "dynamicRange" to R.string.choice_dynamicRange,
+        "until_full" to R.string.choice_until_full,
+        "keep_all" to R.string.choice_keep_all,
+        "top_left" to R.string.choice_top_left,
+        "top_center" to R.string.choice_top_center,
+        "top_right" to R.string.choice_top_right,
+        "bottom_left" to R.string.choice_bottom_left,
+        "bottom_center" to R.string.choice_bottom_center,
+        "bottom_right" to R.string.choice_bottom_right,
+        "elsewhere" to R.string.choice_elsewhere,
+        "text_only" to R.string.choice_text_only,
+        "picture" to R.string.choice_picture,
+        "picture_only" to R.string.choice_picture_only,
+        "video" to R.string.choice_video,
+        "everyday" to R.string.choice_everyday,
+        "Monday" to R.string.choice_Monday,
+        "Tuesday" to R.string.choice_Tuesday,
+        "Wednesday" to R.string.choice_Wednesday,
+        "Thursday" to R.string.choice_Thursday,
+        "Friday" to R.string.choice_Friday,
+        "Saturday" to R.string.choice_Saturday,
+        "Sunday" to R.string.choice_Sunday,
+        "month_1" to R.string.choice_month_1,
+        "month_2" to R.string.choice_month_2,
+        "month_3" to R.string.choice_month_3,
+        "month_4" to R.string.choice_month_4,
+        "month_5" to R.string.choice_month_5,
+        "month_6" to R.string.choice_month_6,
+        "month_7" to R.string.choice_month_7,
+        "month_8" to R.string.choice_month_8,
+        "month_9" to R.string.choice_month_9,
+        "month_10" to R.string.choice_month_10,
+        "month_11" to R.string.choice_month_11,
+        "month_12" to R.string.choice_month_12,
+        "week_1" to R.string.choice_week_1,
+        "week_2" to R.string.choice_week_2,
+        "week_3" to R.string.choice_week_3,
+        "week_4" to R.string.choice_week_4,
+        "week_last" to R.string.choice_week_last,
     )
     private val DOCUMENTS = mapOf(
         "email" to R.string.doc_email,
@@ -171,7 +308,44 @@ object Names {
         "recording" -> R.string.section_recording
         "battery" -> R.string.section_battery
         "access" -> R.string.section_access
+        "video" -> R.string.section_video
+        "exposure" -> R.string.section_exposure
+        "text" -> R.string.section_text
+        "mail" -> R.string.section_mail
+        "push" -> R.string.section_push
+        "clock" -> R.string.section_clock
+        "summer" -> R.string.section_summer
+        "upkeep" -> R.string.section_upkeep
+        "login" -> R.string.section_login
+        "network" -> R.string.section_network
+        "domain" -> R.string.section_domain
+        "ftp_server" -> R.string.section_ftp_server
         else -> R.string.settings
+    }
+
+    /** What has to be known of a section, if there is something. */
+    fun about(section: String): Int? = when (section) {
+        "exposure" -> R.string.about_exposure
+        "mail" -> R.string.about_mail
+        "summer" -> R.string.about_summer
+        "login" -> R.string.about_login
+        "network" -> R.string.about_network
+        "access" -> R.string.about_access
+        "domain" -> R.string.about_domain
+        "ftp_server" -> R.string.about_ftp_server
+        else -> null
+    }
+
+    fun page(name: String): Int = when (name) {
+        "general" -> R.string.page_general
+        "alerts" -> R.string.page_alerts
+        "image" -> R.string.page_image
+        "light" -> R.string.page_light
+        "recording" -> R.string.page_recording
+        "notices" -> R.string.page_notices
+        "clock" -> R.string.page_clock
+        "network" -> R.string.page_network
+        else -> R.string.page_more
     }
 
     fun action(name: String): Int = when (name) {
@@ -181,6 +355,8 @@ object Names {
         Actions.SIREN_ON_ALARM -> R.string.action_siren_on_alarm
         Actions.RECORDING -> R.string.action_recording
         Actions.PRIVACY -> R.string.action_privacy
+        Actions.BUZZER -> R.string.action_buzzer
+        Actions.FTP -> R.string.action_ftp
         else -> R.string.action_push
     }
 
@@ -201,6 +377,8 @@ object Names {
         task == Actions.RECORDING -> R.string.plan_recording
         task == Actions.EMAIL -> R.string.plan_email
         task == Actions.PUSH -> R.string.plan_push
+        task == Actions.BUZZER -> R.string.plan_buzzer
+        task == Actions.FTP -> R.string.plan_ftp
         else -> R.string.plan_siren_on_alarm
     }
 

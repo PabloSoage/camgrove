@@ -10,7 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use crate::{CameraId, News, Problem, Request, Response};
 
 /// It changes when the messages do.
-pub(crate) const VERSION: u16 = 1;
+pub(crate) const VERSION: u16 = 2;
 /// A photo or a picture of video fits.
 const MAX: usize = 16 << 20;
 /// Before knowing who it is, very little is listened to.

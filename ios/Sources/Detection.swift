@@ -72,8 +72,10 @@ struct DetectionScreen: View {
         Form {
             if let all {
                 if all.isEmpty { Text(t("no_detectors")) }
+                // How much it takes for each thing, and for how long: what is most changed, all together.
+                ForEach(all.indices, id: \.self) { i in when(i, all[i], last: i == all.count - 1) }
                 if all.count > 1 {
-                    Picker(t("section_detection"), selection: $kind) {
+                    Picker(t("where_and_when"), selection: $kind) {
                         ForEach(all, id: \.kind) { Text(word("kind", $0.kind)).tag($0.kind) }
                     }
                 }
@@ -103,10 +105,6 @@ struct DetectionScreen: View {
                 .id(d.kind)
             } header: { Text(t("where_it_looks")) } footer: { Text(t("zone_about")) }
         }
-        Section {
-            number(t("sensitivity"), d.sensitivity, (d.kind == "motion" ? 1 : 0)...max(d.most, 2), i) { all?[i].sensitivity = $0 }
-            if let seconds = d.seconds { number(t("seconds_there"), seconds, 0...8, i) { all?[i].seconds = $0 } }
-        } header: { Text(t("how_it_looks")) } footer: { Text(t("sensitivity_detail")) }
         if let sizes = d.sizes {
             Section {
                 ForEach(0..<4) { n in
@@ -114,10 +112,23 @@ struct DetectionScreen: View {
                     let name = "\(t(end == 0 ? "smallest" : "largest")): \(t(side == 0 ? "wide" : "high").lowercased())"
                     number(name, sizes[end][side] / 10, 0...100, i) { all?[i].sizes?[end][side] = $0 * 10 }
                 }
-            } footer: { Text(t("size_detail")) }
+            } header: { Text(t("how_it_looks")) } footer: { Text(t("size_detail")) }
         }
         let ours = plans.filter { $0.kind == d.kind || (d.kind == "motion" && $0.kind == "always") }
         if !ours.isEmpty { Section(t("when_it_acts")) { ForEach(ours, content: plan) } }
+    }
+
+    private func when(_ i: Int, _ d: Detector, last: Bool) -> some View {
+        Section {
+            number(t("sensitivity"), d.sensitivity, (d.kind == "motion" ? 1 : 0)...max(d.most, 2), i) { all?[i].sensitivity = $0 }
+            if let seconds = d.seconds {
+                number(t("alarm_delay"), seconds, 0...8, i) { all?[i].seconds = $0 }
+            } else {
+                Text(t("motion_no_delay")).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: { Text(word("kind", d.kind)) } footer: {
+            if last { Text("\(t("sensitivity")): \(t("sensitivity_detail"))\n\(t("alarm_delay")): \(t("alarm_delay_detail"))") }
+        }
     }
 
     private func number(_ name: String, _ now: Int, _ range: ClosedRange<Int>, _ i: Int, _ put: @escaping (Int) -> Void) -> some View {

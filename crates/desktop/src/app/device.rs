@@ -3,9 +3,9 @@
 use camgrove_core::{CameraId, DeviceInfo, Disk, Maintenance, Request, Response, Target};
 use eframe::egui::{self, Align, Layout, ProgressBar, RichText, Ui, vec2};
 
-use super::{App, Page, action_text, problem_text};
+use super::{App, Page, action_text, problem_text, set};
 use crate::advanced;
-use crate::text::{t, with};
+use crate::text::{t, with, word};
 use crate::theme::{self, card, column, hint, icon, look, row, switch};
 
 #[derive(Default)]
@@ -21,6 +21,7 @@ pub(super) struct Machine {
 impl App {
     pub(super) fn look_machine(&mut self, id: &str) {
         self.look_users(id);
+        self.look_device_settings(id);
         self.fetch(Request::Disks(id.to_owned()), |app, r| {
             if let Response::Disks(d) = r {
                 app.about.machine.disks = Some(d);
@@ -30,6 +31,91 @@ impl App {
             if let Response::Scenes(now, all) = r {
                 app.about.extras.scenes = Some((now, all));
             }
+        });
+    }
+
+    fn look_device_settings(&self, id: &str) {
+        self.fetch(Request::DeviceSettings(id.to_owned()), |app, r| {
+            app.heard(&r);
+            let all = if let Response::Settings(s) = r { s } else { Vec::new() };
+            app.about.of_device = (Some(all.clone()), all);
+        });
+    }
+
+    /// The names of the pages, to go from one to another. Gives the one that is seen.
+    pub(super) fn pages(&mut self, ui: &mut Ui, pages: &[&str]) -> String {
+        let now = if pages.contains(&self.about.tab.as_str()) { self.about.tab.clone() } else { pages[0].to_owned() };
+        let all: Vec<_> = pages.iter().map(|p| ((*p).to_owned(), word("page", p))).collect();
+        if let Some(other) = theme::tabs(ui, &now, &all) {
+            self.about.tab = other;
+        }
+        ui.add_space(4.0);
+        now
+    }
+
+    /// The settings of a device that are in a page.
+    fn device_settings(&mut self, ui: &mut Ui, device: &str, page: &str) {
+        let (Some(all), sent) = &mut self.about.of_device else {
+            ui.vertical_centered(|ui| ui.spinner());
+            return;
+        };
+        let mut changes = Vec::new();
+        let mut ours: Vec<_> = all.iter_mut().zip(sent.iter()).filter(|(s, _)| s.page == page).collect();
+        for section in ours.chunk_by_mut(|(a, _), (b, _)| a.section == b.section) {
+            card(ui, |ui| {
+                let (name, together) = (section[0].0.section.clone(), section[0].0.together);
+                set::title(ui, &name);
+                for (s, before) in section.iter_mut() {
+                    if set::edit(ui, s) && !together && s.value != before.value {
+                        changes = vec![(s.id.clone(), s.value.clone())];
+                    }
+                }
+                if !together {
+                    return;
+                }
+                let new: Vec<_> = section.iter().filter(|(s, b)| s.value != b.value).collect();
+                let whole = || new.iter().map(|(s, _)| (s.id.clone(), s.value.clone())).collect();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!new.is_empty(), |ui| {
+                        if name != "network" {
+                            let button = theme::primary(ui, t("save"));
+                            if ui.add(button).clicked() {
+                                changes = whole();
+                            }
+                            return;
+                        }
+                        // This one is asked twice: with a mistake, somebody has to go to where the device is.
+                        ui.menu_button(t("save"), |ui| {
+                            ui.set_max_width(320.0);
+                            ui.label(t("about_network"));
+                            if ui.add(theme::danger(ui, t("change_network"), true)).clicked() {
+                                changes = whole();
+                                ui.close();
+                            }
+                        });
+                    });
+                    hint(ui, if new.is_empty() { "" } else { t("unsaved") });
+                });
+            });
+        }
+        if changes.is_empty() {
+            return;
+        }
+        let id = device.to_owned();
+        self.fetch(Request::SetDevice(id.clone(), changes.clone()), move |app, r| {
+            if let Response::Problem(p) = r {
+                app.tell(problem_text(p));
+                return app.look_device_settings(&id);
+            }
+            let (now, sent) = &mut app.about.of_device;
+            for s in now.iter_mut().flatten().chain(sent) {
+                if let Some((_, value)) = changes.iter().find(|(id, _)| *id == s.id) {
+                    // Nobody has to see a password again.
+                    s.value = if s.kind == camgrove_core::Kind::Secret { String::new() } else { value.clone() };
+                }
+            }
+            app.tell(t("done").to_owned());
         });
     }
 
@@ -45,8 +131,11 @@ impl App {
             if let Some(p) = device.problem {
                 card(ui, |ui| ui.colored_label(ui.visuals().error_fg_color, problem_text(p)));
             }
-            card(ui, |ui| self.cameras_of(ui, &device, &mut orders));
-            if let Some(general) = self.general.get(id).cloned() {
+            let page = self.pages(ui, &["general", "notices", "clock", "network", "more"]);
+            if page == "general" {
+                card(ui, |ui| self.cameras_of(ui, &device, &mut orders));
+            }
+            if let Some(general) = self.general.get(id).cloned().filter(|_| page == "general") {
                 card(ui, |ui| {
                     ui.heading(t("general"));
                     hint(ui, t("general_detail"));
@@ -57,7 +146,7 @@ impl App {
                     }
                 });
             }
-            self.machine(ui, &device, &first, &mut orders, &mut more);
+            self.machine(ui, &page, &device, &first, &mut orders, &mut more);
         });
         self.send(&first, orders, more);
     }
@@ -113,14 +202,37 @@ impl App {
     pub(super) fn machine(
         &mut self,
         ui: &mut Ui,
+        page: &str,
         device: &DeviceInfo,
         first: &CameraId,
         orders: &mut Vec<Request>,
         more: &mut advanced::Orders,
     ) {
-        if self.about.machine.disks.as_ref().is_some_and(|d| !d.is_empty()) {
-            card(ui, |ui| self.disks(ui, &device.id));
+        match page {
+            "general" => {
+                if self.about.machine.disks.as_ref().is_some_and(|d| !d.is_empty()) {
+                    card(ui, |ui| self.disks(ui, &device.id));
+                }
+                card(ui, |ui| self.keep_well(ui, device, orders));
+            }
+            "notices" => {
+                self.device_settings(ui, &device.id, page);
+                self.try_email(ui, device);
+            }
+            "clock" => self.device_settings(ui, &device.id, page),
+            "network" => {
+                self.device_settings(ui, &device.id, page);
+                advanced::users(ui, first, &mut self.about.extras, more);
+            }
+            "more" if device.recorder => {
+                advanced::scenes(ui, &device.id, &mut self.about.extras, more);
+                card(ui, |ui| advanced::documents(ui, first, &mut self.about.extras, more));
+            }
+            _ => {}
         }
+    }
+
+    fn try_email(&mut self, ui: &mut Ui, device: &DeviceInfo) {
         card(ui, |ui| {
             row(ui, t("email_test"), t("email_test_detail"), |ui| {
                 let trying = self.about.machine.trying;
@@ -136,12 +248,6 @@ impl App {
                 }
             });
         });
-        if device.recorder {
-            advanced::scenes(ui, &device.id, &mut self.about.extras, more);
-            card(ui, |ui| advanced::documents(ui, first, &mut self.about.extras, more));
-        }
-        advanced::users(ui, first, &mut self.about.extras, more);
-        card(ui, |ui| self.keep_well(ui, device, orders));
     }
 
     fn disks(&mut self, ui: &mut Ui, device: &str) {

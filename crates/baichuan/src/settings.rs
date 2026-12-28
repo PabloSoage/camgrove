@@ -1,7 +1,6 @@
 //! What can be read and changed in a camera.
 
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,11 +21,16 @@ pub enum Switch {
     Recording,
     /// Neither look nor listen, nor record.
     Privacy,
+    /// Sound the buzzer of the recorder when something is seen.
+    Buzzer,
+    /// Leave videos and photos in the user's own FTP server.
+    Ftp,
 }
 
 impl Switch {
     /// All of them.
-    pub const ALL: [Self; 5] = [Self::SirenOnAlarm, Self::Email, Self::Push, Self::Recording, Self::Privacy];
+    pub const ALL: [Self; 7] =
+        [Self::SirenOnAlarm, Self::Email, Self::Push, Self::Recording, Self::Privacy, Self::Buzzer, Self::Ftp];
 
     fn commands(self) -> (u32, u32) {
         match self {
@@ -35,6 +39,8 @@ impl Switch {
             Self::Push => (cmd::PUSH, cmd::SET_PUSH),
             Self::Recording => (cmd::RECORDING, cmd::SET_RECORDING),
             Self::Privacy => (cmd::PRIVACY, cmd::SET_PRIVACY),
+            Self::Buzzer => (cmd::BUZZER, cmd::SET_BUZZER),
+            Self::Ftp => (cmd::FTP, cmd::SET_FTP),
         }
     }
 
@@ -44,8 +50,9 @@ impl Switch {
             Self::Recording => Some((308, 309)),
             Self::Email => Some((310, 311)),
             Self::Push => Some((314, 315)),
-            Self::SirenOnAlarm => Some((316, 317)),
-            Self::Privacy => None,
+            Self::Ftp => Some((312, 313)),
+            Self::Buzzer => Some((316, 317)),
+            Self::SirenOnAlarm | Self::Privacy => None,
         }
     }
 }
@@ -179,6 +186,10 @@ pub enum Kind {
     Choice(Vec<String>),
     /// Anything.
     Text,
+    /// A number from one to another that is written, not slid to: a port.
+    Number(i32, i32),
+    /// A password. What it has is not told, and nothing changes if it is left empty.
+    Secret,
 }
 
 /// A setting, as it is now in a camera.
@@ -188,10 +199,14 @@ pub struct Setting {
     pub id: String,
     /// With which others it goes. Those of a `detector` are also in [`Camera::detectors`], with all the rest of it.
     pub section: String,
+    /// The page where its section is, which is the same in every app.
+    pub page: String,
     /// What can be put in it.
     pub kind: Kind,
     /// What it has.
     pub value: String,
+    /// Its section is changed as a whole, when somebody says so: half a mail server, or half an address, is of no use.
+    pub together: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -203,9 +218,29 @@ enum Allowed {
     /// From one to another, but the camera counts them backwards.
     Backwards(i32, i32),
     Choice(&'static [&'static str]),
+    /// What the camera writes, and what is shown. What needs no translation is shown as it is.
+    Named(&'static [(&'static str, &'static str)]),
+    /// A name.
     Text,
+    /// An address, a server, a folder.
+    Long,
+    /// Four numbers with dots, or nothing.
+    Address,
+    Secret,
+    Number(i32, i32),
+    /// Seconds to the west, shown as `UTC+1`.
+    Zone,
+    /// An hour of the day, in two fields with these names.
+    Clock(&'static str, &'static str),
+    /// Where a text goes over the picture.
+    Place,
+    /// One of these ways, or `off`.
+    Gated(&'static [&'static str]),
+    /// What an e-mail carries.
+    Content,
 }
 
+#[derive(Clone, Copy)]
 struct Known {
     id: &'static str,
     section: &'static str,
@@ -226,8 +261,14 @@ macro_rules! known {
     };
 }
 
-use Allowed::{Backwards, Choice, OnOff, Range, Text, Words};
+use Allowed::{
+    Address, Backwards, Choice, Clock, Content, Gated, Long, Named, Number, OnOff, Place, Range, Secret, Text, Words,
+    Zone,
+};
 
+const AUTO_OR_NOT: Allowed = Choice(&["auto", "manual"]);
+
+/// Those of each camera.
 const KNOWN: &[Known] = known! {
     "image" {
         "bright": 26, 25, "VideoInput/bright", Range(0, 255);
@@ -235,14 +276,46 @@ const KNOWN: &[Known] = known! {
         "saturation": 26, 25, "VideoInput/saturation", Range(0, 255);
         "hue": 26, 25, "VideoInput/hue", Range(0, 255);
         "sharpen": 26, 25, "VideoInput/sharpen", Range(0, 255);
+        "mirror": 26, 25, "mirror", OnOff;
+        "flip": 26, 25, "flip", OnOff;
         "day_night": 26, 25, "DayNight/mode", Choice(&["auto", "color", "blackAndWhite"]);
-        "day_night_threshold": 296, 297, "cur", Range(0, 100);
-        "exposure": 26, 25, "Exposure/mode", Choice(&["auto", "lownoise", "anti-smearing", "manual"]);
+        "day_night_threshold": 296, 297, "thresholdval/cur", Range(0, 100);
+        "anti_flicker": 26, 25, "PowerLineFrequency/mode",
+            Named(&[("50hz", "50 Hz"), ("60hz", "60 Hz"), ("outdoor", "outdoor"), ("off", "off")]);
+        "less_noise": 26, 25, "nr3d/enable", OnOff;
         "hdr": 26, 25, "hdrSwitch", OnOff;
+        "privacy_mask": 52, 53, "Shelter/enable", OnOff;
+    }
+    "exposure" {
+        "exposure": 26, 25, "Exposure/mode", Choice(&["auto", "lownoise", "anti-smearing", "manual"]);
+        "gain_least": 26, 25, "Gainctl/curMin", Range(1, 100);
+        "gain_most": 26, 25, "Gainctl/curMax", Range(1, 100);
+        "shutter_least": 26, 25, "Shutterctl/curMin", Range(0, 125);
+        "shutter_most": 26, 25, "Shutterctl/curMax", Range(0, 125);
+        "backlight": 26, 25, "BLC", Gated(&["backLight", "dynamicRange"]);
+        "backlight_level": 26, 25, "BLC/backlight/cur", Range(0, 255);
+        "dynamic_range_level": 26, 25, "BLC/dynamicrange/cur", Range(0, 255);
+        "white_balance": 26, 25, "Scene/mode", AUTO_OR_NOT;
+        "white_red": 26, 25, "Scene/Redgain/cur", Range(0, 255);
+        "white_blue": 26, 25, "Scene/Bluegain/cur", Range(0, 255);
+        "day_light": 26, 25, "bdDayColor/mode", AUTO_OR_NOT;
+        "day_light_bright": 26, 25, "bdDayColor/bright/cur", Range(0, 255);
+        "day_light_dark": 26, 25, "bdDayColor/dark/cur", Range(0, 255);
+        "night_light": 26, 25, "bdNight/mode", AUTO_OR_NOT;
+        "night_light_bright": 26, 25, "bdNight/bright/cur", Range(0, 255);
+        "night_light_dark": 26, 25, "bdNight/dark/cur", Range(0, 255);
+        "night_color_light": 26, 25, "bdNightColor/mode", AUTO_OR_NOT;
+        "night_color_light_bright": 26, 25, "bdNightColor/bright/cur", Range(0, 255);
+        "night_color_light_dark": 26, 25, "bdNightColor/dark/cur", Range(0, 255);
+    }
+    "text" {
         "name": 44, 45, "OsdChannelName/name", Text;
         "show_name": 44, 45, "OsdChannelName/enable", OnOff;
+        "name_place": 44, 45, "OsdChannelName", Place;
         "show_time": 44, 45, "OsdDatetime/enable", OnOff;
-        "privacy_mask": 52, 53, "Shelter/enable", OnOff;
+        "time_place": 44, 45, "OsdDatetime", Place;
+        "watermark": 44, 45, "enWatermark", OnOff;
+        "text_background": 44, 45, "enBgcolor", OnOff;
     }
     "light" {
         "infrared": 208, 209, "state", Words("auto", "close");
@@ -251,10 +324,15 @@ const KNOWN: &[Known] = known! {
         "bell_led": 208, 209, "doorbellLightState", Choice(&["auto", "open", "close", "keepOff"]);
         "spotlight_mode": 289, 290, "alarmMode", Choice(&["0", "1", "2", "3", "4", "5"]);
         "spotlight_brightness": 289, 290, "brightness_cur", Range(1, 100);
+        "spotlight_from": 289, 290, "schedule", Clock("startHour", "startMin");
+        "spotlight_until": 289, 290, "schedule", Clock("endHour", "endMin");
+        "spotlight_live": 289, 290, "preview_auto", OnOff;
         "spotlight_alarm_seconds": 289, 290, "duration", Range(1, 600);
         "spotlight_alarm": 289, 290, "alarmLightEnabledSL", OnOff;
         "spotlight_alarm_mode": 289, 290, "alarmLightModeSL", Choice(&["keepOn", "flicker"]);
         "spotlight_alarm_brightness": 289, 290, "brightnessAlarmSL", Range(1, 100);
+        "spotlight_alarm_from": 289, 290, "lightAlarmSchedule", Clock("startHour", "startMin");
+        "spotlight_alarm_until": 289, 290, "lightAlarmSchedule", Clock("endHour", "endMin");
         "spotlight_warmth": 289, 290, "newColorTemperature", Range(0, 100);
     }
     "sound" {
@@ -280,27 +358,162 @@ const KNOWN: &[Known] = known! {
         "tracking_back_after_still": 299, 300, "smartTrackObjectStopDelay", Range(1, 300);
     }
     "recording" {
-        "recording_after_seconds": 54, 55, "recordDelayTime", Range(8, 120);
-        "recording_file_minutes": 54, 55, "packageTime", Range(5, 60);
-        "overwrite": 54, 55, "cycle", OnOff;
+        "recording_after": 54, 55, "recordDelayTime", Named(&[
+            ("15", "15 s"), ("30", "30 s"), ("60", "1 min"), ("120", "2 min"), ("300", "5 min"), ("600", "10 min"),
+        ]);
+        "recording_file": 54, 55, "packageTime",
+            Named(&[("5", "5 min"), ("30", "30 min"), ("45", "45 min"), ("60", "60 min")]);
+        "keep_recordings": 54, 55, "cycle", Named(&[
+            ("1", "until_full"), ("-1", "1 d"), ("-2", "2 d"), ("-3", "3 d"), ("-7", "7 d"), ("-14", "14 d"),
+            ("-30", "30 d"), ("0", "keep_all"),
+        ]);
         "pre_recording": 594, 595, "enable", OnOff;
         "pre_recording_seconds": 594, 595, "preTime", Range(2, 10);
         "pre_recording_battery": 594, 595, "value", Range(0, 100);
-        "ftp": 70, 71, "enable", OnOff;
+    }
+    "video" {
+        "main_codec": 56, 57, "mainStream/videoEncType", Named(&[("0", "H.264"), ("1", "H.265")]);
+        "sub_codec": 56, 57, "subStream/videoEncType", Named(&[("0", "H.264"), ("1", "H.265")]);
     }
     "battery" {
         "battery_mode": 626, 627, "batteryModeStr", Choice(&[
             "balancedMoniteringMode", "optimizedMoniteringMode", "AIDelayMode", "preRecordMode", "lowFpsRecordMode", "diyMode",
         ]);
     }
+};
+
+const DAYS: &[&str] = &["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const EVERY_DAY: &[&str] = &["everyday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const MONTHS: &[(&str, &str)] = &[
+    ("1", "month_1"),
+    ("2", "month_2"),
+    ("3", "month_3"),
+    ("4", "month_4"),
+    ("5", "month_5"),
+    ("6", "month_6"),
+    ("7", "month_7"),
+    ("8", "month_8"),
+    ("9", "month_9"),
+    ("10", "month_10"),
+    ("11", "month_11"),
+    ("12", "month_12"),
+];
+const WEEKS: &[(&str, &str)] =
+    &[("1", "week_1"), ("2", "week_2"), ("3", "week_3"), ("4", "week_4"), ("5", "week_last")];
+
+/// Those of a whole device, be it a recorder or a camera.
+const OF_DEVICE: &[Known] = known! {
+    "mail" {
+        "mail_server": 42, 43, "smtpServer", Long;
+        "mail_port": 42, 43, "smtpPort", Number(1, 65535);
+        "mail_ssl": 42, 43, "ssl", OnOff;
+        "mail_user": 42, 43, "userName", Long;
+        "mail_password": 42, 43, "password", Secret;
+        "mail_sender": 42, 43, "sendNickname", Long;
+        "mail_to_1": 42, 43, "address1", Long;
+        "mail_to_2": 42, 43, "address2", Long;
+        "mail_to_3": 42, 43, "address3", Long;
+        "mail_content": 42, 43, "Email", Content;
+        "mail_every": 42, 43, "interval", Named(&[
+            ("3", "30 s"), ("6", "1 min"), ("30", "5 min"), ("60", "10 min"), ("180", "30 min"),
+        ]);
+    }
+    "push" {
+        "push_every": 363, 364, "interval", Named(&[
+            ("20", "20 s"), ("30", "30 s"), ("60", "1 min"), ("120", "2 min"), ("180", "3 min"), ("300", "5 min"),
+            ("600", "10 min"),
+        ]);
+    }
+    "clock" {
+        "time_zone": 104, 105, "timeZone", Zone;
+        "date_format": 104, 105, "osdFormat",
+            Named(&[("DMY", "DD/MM/YYYY"), ("MDY", "MM/DD/YYYY"), ("YMD", "YYYY/MM/DD")]);
+        "hour_format": 104, 105, "timeFormat", Named(&[("0", "24 h"), ("1", "12 h")]);
+        "clock_by_itself": 38, 39, "Ntp/enable", OnOff;
+        "clock_server": 38, 39, "Ntp/server", Long;
+    }
+    "summer" {
+        "summer_time": 106, 107, "Dst/enable", OnOff;
+        "summer_offset": 106, 107, "Dst/offset", Named(&[("1", "1 h"), ("2", "2 h")]);
+        "summer_from_month": 106, 107, "Dst/startMonth", Named(MONTHS);
+        "summer_from_week": 106, 107, "Dst/startWeekIndex", Named(WEEKS);
+        "summer_from_day": 106, 107, "Dst/startWeekday", Choice(DAYS);
+        "summer_from_hour": 106, 107, "Dst", Clock("startHour", "startMinute");
+        "summer_until_month": 106, 107, "Dst/endMonth", Named(MONTHS);
+        "summer_until_week": 106, 107, "Dst/endWeekIndex", Named(WEEKS);
+        "summer_until_day": 106, 107, "Dst/endWeekday", Choice(DAYS);
+        "summer_until_hour": 106, 107, "Dst", Clock("endHour", "endMinute");
+    }
+    "upkeep" {
+        "restart": 101, 100, "AutoReboot/enable", OnOff;
+        "restart_day": 101, 100, "AutoReboot/weekDay", Choice(EVERY_DAY);
+        "restart_hour": 101, 100, "AutoReboot", Clock("hour", "minute");
+        "update_by_itself": 195, 196, "AutoUpdate/enable", OnOff;
+    }
+    "login" {
+        "login_lock": 104, 105, "loginLock", OnOff;
+        "login_tries": 104, 105, "allowedTimes", Range(3, 10);
+        "login_lock_time": 104, 105, "lockTime", Named(&[
+            ("60", "1 min"), ("180", "3 min"), ("300", "5 min"), ("600", "10 min"), ("1800", "30 min"),
+        ]);
+    }
+    "network" {
+        "dhcp": 76, 77, "Dhcp/enable", OnOff;
+        "ip": 76, 77, "Ip/ip", Address;
+        "ip_mask": 76, 77, "Ip/mask", Address;
+        "ip_gateway": 76, 77, "Ip/gateway", Address;
+        "dns_auto": 76, 77, "AutoDns/enable", OnOff;
+        "dns_1": 76, 77, "Dns/dns1", Address;
+        "dns_2": 76, 77, "Dns/dns2", Address;
+    }
     "access" {
-        "rtsp": 37, 36, "RtspPort/enable", OnOff;
-        "onvif": 37, 36, "OnvifPort/enable", OnOff;
-        "rtmp": 37, 36, "RtmpPort/enable", OnOff;
         "http": 37, 36, "HttpPort/enable", OnOff;
+        "http_port": 37, 36, "HttpPort/httpPort", Number(1, 65535);
         "https": 37, 36, "HttpsPort/enable", OnOff;
+        "https_port": 37, 36, "HttpsPort/httpsPort", Number(1, 65535);
+        "rtsp": 37, 36, "RtspPort/enable", OnOff;
+        "rtsp_port": 37, 36, "RtspPort/rtspPort", Number(1, 65535);
+        "rtmp": 37, 36, "RtmpPort/enable", OnOff;
+        "rtmp_port": 37, 36, "RtmpPort/rtmpPort", Number(1, 65535);
+        "onvif": 37, 36, "OnvifPort/enable", OnOff;
+        "onvif_port": 37, 36, "OnvifPort/onvifPort", Number(1, 65535);
+        "router_ports": 97, 98, "Upnp/enable", OnOff;
+    }
+    "domain" {
+        "domain": 40, 41, "Ddns/enable", OnOff;
+        "domain_service": 40, 41, "Ddns/ddnsType", Long;
+        "domain_name": 40, 41, "Ddns/ddnsName", Long;
+        "domain_user": 40, 41, "Ddns/userName", Long;
+        "domain_password": 40, 41, "Ddns/password", Secret;
+    }
+    "ftp_server" {
+        "ftp_server": 68, 69, "Ftp/server", Long;
+        "ftp_port": 68, 69, "Ftp/port", Number(1, 65535);
+        "ftp_anonymous": 68, 69, "Ftp/nonymous", OnOff;
+        "ftp_user": 68, 69, "Ftp/userName", Long;
+        "ftp_password": 68, 69, "Ftp/password", Secret;
+        "ftp_folder": 68, 69, "Ftp/remoteDir", Long;
+        "ftp_folder_per_day": 68, 69, "Ftp/autoDir", OnOff;
+        "ftp_file_size": 68, 69, "Ftp/fileLen", Number(10, 1024);
+        "ftp_every": 68, 69, "Ftp/intervals", Number(1, 3600);
+        "ftp_only_secure": 68, 69, "Ftp/onlyFtps", OnOff;
     }
 };
+
+/// The sections that are changed as a whole.
+const TOGETHER: [&str; 5] = ["mail", "summer", "network", "domain", "ftp_server"];
+
+fn page(section: &str) -> &'static str {
+    match section {
+        "image" | "exposure" | "text" | "video" => "image",
+        "light" | "sound" => "light",
+        "recording" | "battery" => "recording",
+        "mail" | "push" | "ftp_server" => "notices",
+        "clock" | "summer" | "upkeep" => "clock",
+        "network" | "access" | "domain" | "login" => "network",
+        _ => "alerts",
+    }
+}
 
 const DETECTED: [(&str, &str, &str); 5] = [
     ("people", "people_sensitivity", "people_seconds"),
@@ -310,115 +523,282 @@ const DETECTED: [(&str, &str, &str); 5] = [
     ("package", "package_sensitivity", "package_seconds"),
 ];
 
-fn all_known() -> impl Iterator<Item = Known> {
-    let copy = |k: &Known| Known { ..*k };
+fn of_camera() -> Vec<Known> {
     let detected = DETECTED.iter().flat_map(|&(ai, sensitivity, seconds)| {
         let known =
             |id, path, allowed| Known { id, section: "detector", commands: (342, 343), ai: Some(ai), path, allowed };
         [known(sensitivity, "sensitivity", Range(0, 100)), known(seconds, "stayTime", Range(0, 8))]
     });
-    KNOWN.iter().map(copy).chain(detected)
+    KNOWN.iter().copied().chain(detected).collect()
+}
+
+/// The corners and sides where a text goes, as cameras write them.
+const PLACES: [(&str, &str, &str); 6] = [
+    ("top_left", "1", "1"),
+    ("top_center", "65537", "1"),
+    ("top_right", "65536", "1"),
+    ("bottom_left", "1", "65536"),
+    ("bottom_center", "65537", "65536"),
+    ("bottom_right", "65536", "65536"),
+];
+
+/// What an e-mail carries, and the three things with which it is written.
+const CONTENTS: [(&str, &str, &str, &str); 4] = [
+    ("text_only", "0", "none", "withText"),
+    ("picture", "1", "picture", "withText"),
+    ("picture_only", "1", "picture", "withoutText"),
+    ("video", "1", "video", "withText"),
+];
+
+/// Those that there are in the world, in minutes to the east.
+const ZONES: [i32; 38] = [
+    -720, -660, -600, -570, -540, -480, -420, -360, -300, -240, -210, -180, -120, -60, 0, 60, 120, 180, 210, 240, 270,
+    300, 330, 345, 360, 390, 420, 480, 525, 540, 570, 600, 630, 660, 720, 765, 780, 840,
+];
+
+fn zone(minutes: i32) -> String {
+    let (sign, all) = (if minutes < 0 { '-' } else { '+' }, minutes.abs());
+    match all % 60 {
+        0 => format!("UTC{sign}{}", all / 60),
+        rest => format!("UTC{sign}{}:{rest:02}", all / 60),
+    }
+}
+
+/// Every half hour, which is what is needed, and the one there is.
+fn half_hours() -> Vec<String> {
+    (0..48).map(|n| format!("{:02}:{:02}", n / 2, n % 2 * 30)).collect()
+}
+
+fn child<'a>(of: &'a Element, name: &str) -> Option<&'a Element> {
+    of.children.iter().find(|c| c.name == name)
 }
 
 impl Known {
-    /// The ports are of the whole device.
-    fn channel(&self, channel: u8) -> Option<u8> {
-        (self.commands.0 != cmd::PORTS).then_some(channel)
+    fn question(&self, channel: u8) -> String {
+        match (self.ai, self.commands.0) {
+            (Some(ai), _) => xml::body("AiDetectCfg", &format!("<chn>{channel}</chn>\n<type>{ai}</type>")),
+            (_, 68) => xml::body("Ftp", "<bNameEncrypt>0</bNameEncrypt>"),
+            _ => String::new(),
+        }
     }
 
-    fn question(&self, channel: u8) -> String {
-        self.ai.map_or_else(String::new, |ai| {
-            xml::body("AiDetectCfg", &format!("<chn>{channel}</chn>\n<type>{ai}</type>"))
+    /// What it has, as it is shown.
+    fn value(&self, place: &Element) -> Option<String> {
+        let text = place.text.as_str();
+        Some(match self.allowed {
+            Words(on, _) => u8::from(text == on).to_string(),
+            Backwards(from, to) => (from + to - text.parse::<i32>().ok()?).to_string(),
+            Named(all) => all.iter().find(|(raw, _)| *raw == text).map_or(text, |(_, name)| name).to_owned(),
+            Zone => zone(-text.parse::<i32>().ok()? / 60),
+            Clock(hour, minute) => {
+                format!("{:02}:{:02}", place.number::<u8>(hour)?, place.number::<u8>(minute).unwrap_or(0))
+            }
+            Place => {
+                let at = (place.get("topLeftX")?, place.get("topLeftY")?);
+                let known = PLACES.iter().find(|(_, x, y)| (*x, *y) == at);
+                known.map_or_else(|| "elsewhere".to_owned(), |(name, ..)| (*name).to_owned())
+            }
+            Gated(_) => match place.number::<u8>("enable")? {
+                0 => "off".to_owned(),
+                _ => place.get("mode")?.to_owned(),
+            },
+            Content => {
+                let kind = place.get("attachmentType")?;
+                let text = place.get("textType").unwrap_or("withText");
+                let known = CONTENTS.iter().find(|(_, _, k, t)| *k == kind && (*t == text || kind != "picture"));
+                known.map_or(kind, |(name, ..)| name).to_owned()
+            }
+            Secret => String::new(),
+            Text | Long | Address => text.to_owned(),
+            _ if text.is_empty() => return None,
+            _ => text.to_owned(),
         })
     }
 
     fn read(&self, document: &Element) -> Option<Setting> {
         let place = self.path.split('/').try_fold(document, |e, name| e.find(name))?;
-        let value = match self.allowed {
-            Words(on, _) => u8::from(place.text == on).to_string(),
-            Backwards(from, to) => (from + to - place.text.parse::<i32>().ok()?).to_string(),
-            _ if place.text.is_empty() && !matches!(self.allowed, Text) => return None,
-            _ => place.text.clone(),
+        let value = self.value(place)?;
+        let list = |all: Vec<String>| {
+            let mut all = all;
+            if !all.contains(&value) {
+                all.push(value.clone());
+            }
+            Kind::Choice(all)
         };
+        let names = |all: &[&str]| list(all.iter().map(|&c| c.to_owned()).collect());
         let kind = match self.allowed {
             OnOff | Words(..) => Kind::OnOff,
             Range(from, to) => {
                 // Better what the camera says of itself, if it does.
-                let number = |name| document.number::<i32>(name);
-                match (number("min"), number("max")) {
+                let around = self
+                    .path
+                    .rsplit_once('/')
+                    .and_then(|(around, _)| around.split('/').try_fold(document, |e, name| e.find(name)));
+                let end = |names: [&str; 2]| names.iter().find_map(|n| child(around?, n)?.text.parse::<i32>().ok());
+                match (end(["min", "defMin"]), end(["max", "defMax"])) {
                     (Some(from), Some(to)) if from < to => Kind::Range(from, to),
                     _ => Kind::Range(from, to),
                 }
             }
             Backwards(from, to) => Kind::Range(from, to),
-            Choice(all) => {
-                let mut all: Vec<_> = all.iter().map(|&c| c.to_owned()).collect();
-                if !all.contains(&value) {
-                    all.push(value.clone());
-                }
+            Choice(all) => names(all),
+            Named(all) => list(all.iter().map(|(_, name)| (*name).to_owned()).collect()),
+            Zone => list(ZONES.iter().map(|&z| zone(z)).collect()),
+            Clock(..) => {
+                let Kind::Choice(mut all) = list(half_hours()) else { return None };
+                all.sort_unstable();
                 Kind::Choice(all)
             }
-            Text => Kind::Text,
+            Place => names(&PLACES.map(|p| p.0)),
+            Gated(ways) => names(&[&["off"], ways].concat()),
+            Content => names(&CONTENTS.map(|c| c.0)),
+            Number(from, to) => Kind::Number(from, to),
+            Secret => Kind::Secret,
+            Text | Long | Address => Kind::Text,
         };
-        Some(Setting { id: self.id.into(), section: self.section.into(), kind, value })
+        let together = TOGETHER.contains(&self.section);
+        let page = page(self.section).into();
+        Some(Setting { id: self.id.into(), section: self.section.into(), page, kind, value, together })
     }
 
     fn write(&self, document: &mut Element, value: &str) -> bool {
-        let good = self.read(document).is_some_and(|now| match &now.kind {
-            Kind::OnOff => matches!(value, "0" | "1"),
-            Kind::Range(from, to) => value.parse().is_ok_and(|v: i32| (*from..=*to).contains(&v)),
-            Kind::Choice(all) => all.iter().any(|c| c == value),
-            Kind::Text => value.chars().count() <= 31 && !value.contains(char::is_control),
-        });
+        let clean = |most: usize| value.chars().count() <= most && !value.contains(char::is_control);
+        let Some(now) = self.read(document) else { return false };
+        let good = match (&now.kind, self.allowed) {
+            // What is not known can stay, but not be chosen.
+            _ if now.value == value && !matches!(self.allowed, Secret) => return true,
+            (_, Address) => value.is_empty() || value.parse::<std::net::Ipv4Addr>().is_ok(),
+            (_, Text) => clean(31),
+            (Kind::OnOff, _) => matches!(value, "0" | "1"),
+            (Kind::Range(from, to) | Kind::Number(from, to), _) => {
+                value.parse().is_ok_and(|v: i32| (*from..=*to).contains(&v))
+            }
+            (Kind::Choice(all), _) => all.iter().any(|c| c == value),
+            (Kind::Text | Kind::Secret, _) => clean(127),
+        };
         let place = self.path.split('/').try_fold(document, |e, name| e.find_mut(name));
         let (true, Some(place)) = (good, place) else { return false };
+        let put = |place: &mut Element, all: &[(&str, &str)]| all.iter().all(|(name, v)| place.set(name, v));
         place.text = match self.allowed {
             Words(on, off) => if value == "1" { on } else { off }.to_owned(),
             Backwards(from, to) => {
                 value.parse().map_or_else(|_| place.text.clone(), |v: i32| (from + to - v).to_string())
             }
+            Named(all) => {
+                let Some((raw, _)) = all.iter().find(|(_, name)| *name == value) else { return false };
+                (*raw).to_owned()
+            }
+            Zone => {
+                let Some(z) = ZONES.iter().find(|z| zone(**z) == value) else { return false };
+                (-z * 60).to_string()
+            }
+            Clock(hour, minute) => {
+                let Some((h, m)) = value.split_once(':') else { return false };
+                let tidy = |n: &str| n.parse::<u8>().unwrap_or(0).to_string();
+                return put(place, &[(hour, &tidy(h)), (minute, &tidy(m))]);
+            }
+            Place => {
+                let Some((_, x, y)) = PLACES.iter().find(|p| p.0 == value) else { return false };
+                return put(place, &[("topLeftX", x), ("topLeftY", y)]);
+            }
+            Gated(_) if value == "off" => return put(place, &[("enable", "0")]),
+            Gated(_) => return put(place, &[("enable", "1"), ("mode", value)]),
+            Content => {
+                let Some((_, some, kind, text)) = CONTENTS.iter().find(|c| c.0 == value) else { return false };
+                place.set("textType", text);
+                return put(place, &[("attachment", some), ("attachmentType", kind)]);
+            }
+            Secret if value.is_empty() => return true,
             _ => value.to_owned(),
         };
         true
     }
 }
 
+/// How long a document that a camera may not have is waited for.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
+
 impl Camera {
     /// Every setting that the camera has, of those that are known.
     pub async fn settings(&self, channel: u8) -> Result<Vec<Setting>, Error> {
-        let mut settings = Vec::new();
-        // Many are in the same document, which is only asked once.
-        let mut read = HashMap::new();
-        for known in all_known() {
-            let which = (known.commands.0, known.ai);
-            if let Entry::Vacant(place) = read.entry(which) {
-                let document = match self.ask(which.0, known.channel(channel), &known.question(channel)).await {
-                    Ok(d) => Some(d),
-                    Err(e @ (Error::Connection(_) | Error::Timeout)) if self.is_closed() => return Err(e),
-                    Err(_) => None,
-                };
-                place.insert(document);
+        self.read_all(of_camera(), Some(channel)).await
+    }
+
+    /// Those of the whole device: its mail, its clock, its network...
+    pub async fn device_settings(&self) -> Result<Vec<Setting>, Error> {
+        self.read_all(OF_DEVICE.to_vec(), None).await
+    }
+
+    async fn read_all(&self, known: Vec<Known>, channel: Option<u8>) -> Result<Vec<Setting>, Error> {
+        // Many are in the same document, which is only asked once. And some documents at a time: it is a small computer.
+        let turns = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+        let mut asked = HashSet::new();
+        let mut answers = tokio::task::JoinSet::new();
+        for k in &known {
+            let which = (k.commands.0, k.ai);
+            if asked.insert(which) {
+                let (camera, turns, question) = (self.clone(), turns.clone(), k.question(channel.unwrap_or(0)));
+                answers.spawn(async move {
+                    let _turn = turns.acquire().await;
+                    let answer = tokio::time::timeout(PATIENCE, camera.ask(which.0, channel, &question)).await;
+                    (which, answer.unwrap_or(Err(Error::Timeout)))
+                });
             }
-            settings.extend(read[&which].as_ref().and_then(|d| known.read(d)));
         }
-        Ok(settings)
+        let mut read = HashMap::new();
+        for (which, answer) in answers.join_all().await {
+            match answer {
+                Ok(d) => drop(read.insert(which, d)),
+                Err(e @ (Error::Connection(_) | Error::Timeout)) if self.is_closed() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(known.iter().filter_map(|k| k.read(read.get(&(k.commands.0, k.ai))?)).collect())
     }
 
     /// Changes a setting.
     pub async fn set(&self, channel: u8, id: &str, value: &str) -> Result<(), Error> {
-        let known = all_known().find(|k| k.id == id).ok_or(Error::Unsupported)?;
-        let (get, set) = known.commands;
-        let of = known.channel(channel);
-        let mut document = self.ask(get, of, &known.question(channel)).await?;
-        if !known.write(&mut document, value) {
-            return Err(Error::Unsupported);
+        self.write_all(&of_camera(), Some(channel), &[(id.to_owned(), value.to_owned())]).await
+    }
+
+    /// Changes some settings of the whole device: their names and their values.
+    pub async fn set_device(&self, changes: &[(String, String)]) -> Result<(), Error> {
+        self.write_all(OF_DEVICE, None, changes).await
+    }
+
+    async fn write_all(&self, known: &[Known], channel: Option<u8>, changes: &[(String, String)]) -> Result<(), Error> {
+        let mut documents: Vec<Vec<(Known, &str)>> = Vec::new();
+        for (id, value) in changes {
+            let k = *known.iter().find(|k| k.id == id).ok_or(Error::Unsupported)?;
+            let same = |d: &&mut Vec<(Known, &str)>| (d[0].0.commands, d[0].0.ai) == (k.commands, k.ai);
+            match documents.iter_mut().find(same) {
+                Some(d) => d.push((k, value)),
+                None => documents.push(vec![(k, value)]),
+            }
         }
-        let whole = match (set, known.path.split_once('/')) {
-            // Only what changes, so that no other port moves.
-            (cmd::SET_PORTS, Some((port, name))) => xml::body(port, &format!("<{name}>{value}</{name}>")),
-            _ => document.document(),
-        };
-        self.ask(set, of, &whole).await.map(drop)
+        for changes in documents {
+            let (get, set) = changes[0].0.commands;
+            let mut document = self.ask(get, channel, &changes[0].0.question(channel.unwrap_or(0))).await?;
+            let before = document.clone();
+            if !changes.iter().all(|(k, value)| k.write(&mut document, value)) {
+                return Err(Error::Unsupported);
+            }
+            if document == before {
+                continue;
+            }
+            if set != cmd::SET_PORTS {
+                self.ask(set, channel, &document.document()).await?;
+                continue;
+            }
+            // Only the ones that change, so that no other port moves.
+            for (port, was) in document.children.iter().zip(&before.children).filter(|(now, was)| now != was) {
+                let new = port.children.iter().zip(&was.children).filter(|(now, was)| now != was);
+                let inside: String =
+                    new.map(|(n, _)| format!("<{0}>{1}</{0}>", n.name, xml::escape(&n.text))).collect();
+                self.ask(set, channel, &xml::body(&port.name, &inside)).await?;
+            }
+        }
+        Ok(())
     }
 
     /// The qualities that each stream can have: main and sub.
