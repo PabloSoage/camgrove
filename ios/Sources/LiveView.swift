@@ -265,10 +265,10 @@ struct RecordingsView: View {
                 // Some cameras do not say what they saw.
                 if !events.isEmpty { kinds(events) }
                 let wanted = { (p: Piece) in events.isEmpty || only.isEmpty || p.seen.contains(only) }
-                let those = events.filter(wanted)
+                let those = Array(events.filter(wanted).reversed())
                 if those.isEmpty, !events.isEmpty { Text(t("nothing_like_it")) }
                 ForEach(those) { row($0, whole: false) }
-                let whole = files.filter(wanted)
+                let whole = Array(files.filter(wanted).reversed())
                 if !whole.isEmpty { Section(t("whole_files")) { ForEach(whole) { row($0, whole: true) } } }
             } else {
                 ProgressView()
@@ -301,7 +301,7 @@ struct RecordingsView: View {
                         Text("\(many)").foregroundStyle(.secondary)
                     }
                     .font(.subheadline).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 36)
-                    .background(only == k ? AnyShapeStyle(Color.leaf.opacity(0.22)) : AnyShapeStyle(.quaternary), in: Capsule())
+                    .background(only == k ? AnyShapeStyle(Color.leaf.opacity(0.22)) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Capsule())
                 }
                 .buttonStyle(.plain).accessibilityLabel("\(name): \(many)").accessibilityAddTraits(only == k ? .isSelected : [])
             }
