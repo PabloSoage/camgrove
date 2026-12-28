@@ -22,15 +22,15 @@ final class WalkTests: XCTestCase {
 
     private func type(_ text: String, in field: XCUIElement) {
         XCTAssert(field.waitForExistence(timeout: 20))
-        focus(field, at: 0.5)
+        focus(field)
         field.typeText(text)
     }
 
-    /// Only what has the keyboard can be written in.
-    private func focus(_ field: XCUIElement, at x: Double) {
+    /// Only what has the keyboard can be written in. Without a place it is first brought out from under the keyboard.
+    private func focus(_ field: XCUIElement, at x: Double? = nil) {
         for n in 1...3 {
             if n > 1 { XCTContext.runActivity(named: "LOST TOUCH: \(field)") { _ in } }
-            field.coordinate(withNormalizedOffset: .init(dx: x, dy: 0.5)).tap()
+            if let x { field.coordinate(withNormalizedOffset: .init(dx: x, dy: 0.5)).tap() } else { field.tap() }
             let ready = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: field)
             if XCTWaiter().wait(for: [ready], timeout: 10) == .completed { return }
         }
