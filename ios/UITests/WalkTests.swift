@@ -22,8 +22,19 @@ final class WalkTests: XCTestCase {
 
     private func type(_ text: String, in field: XCUIElement) {
         XCTAssert(field.waitForExistence(timeout: 20))
-        field.tap()
+        focus(field, at: 0.5)
         field.typeText(text)
+    }
+
+    /// Only what has the keyboard can be written in.
+    private func focus(_ field: XCUIElement, at x: Double) {
+        for n in 1...3 {
+            if n > 1 { XCTContext.runActivity(named: "LOST TOUCH: \(field)") { _ in } }
+            field.coordinate(withNormalizedOffset: .init(dx: x, dy: 0.5)).tap()
+            let ready = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: field)
+            if XCTWaiter().wait(for: [ready], timeout: 10) == .completed { return }
+        }
+        XCTFail("\(field) cannot be written in")
     }
 
     /// A slow machine loses a touch now and then: whoever sees that nothing changed touches again.
@@ -102,7 +113,7 @@ final class WalkTests: XCTestCase {
         }
         XCTAssertEqual(address.value as? String, "95270000ABCDEFGH")
         shot("0-read")
-        address.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)).tap()
+        focus(address, at: 0.95)
         address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
         type("127.0.0.1:9310", in: app.textFields["address"])
         type("secret", in: app.secureTextFields["password"])
