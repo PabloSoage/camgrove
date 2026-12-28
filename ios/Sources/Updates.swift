@@ -25,6 +25,13 @@ import SwiftUI
     func start() {
         guard !started else { return }
         started = true
+        #if DEBUG
+        // Only for the tests: how it says it, without waiting for there to be one.
+        if let version = UserDefaults.standard.string(forKey: "sample_update") {
+            (state, offered) = (.there(New(version: version, notes: Self.plain("## News\n- **Better** `things`"))), true)
+            return
+        }
+        #endif
         if UserDefaults.standard.object(forKey: "check_updates_on_start") as? Bool ?? true { Task { await look(asked: false) } }
     }
 

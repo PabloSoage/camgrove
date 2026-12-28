@@ -8,7 +8,21 @@ that are no longer new, and for people who want the siren, the e-mail alerts and
 > **Tried with two real recorders so far**, both RLN8-410, from outside and by their UID: entering, live video, photos and
 > reading their settings, and listing and playing what they recorded on other days. Everything else, changing settings
 > included, has only been tried with simulated cameras that speak the same
-> protocol. There are no releases yet: it has to be built.
+> protocol. The iPhone app has only run in a simulator, and the Mac one has only been built and tested by GitHub.
+
+## Installing
+
+From the [last release](https://github.com/PabloSoage/camgrove/releases/latest):
+
+| | File | |
+|---|---|---|
+| **Android** 10+ | `android-arm64-v8a.apk`; in old 32-bit phones, `android-armeabi-v7a.apk` | Allow installing from the browser. After that it updates itself. |
+| **Windows** 64-bit | `windows-x64.zip` | Unzip it and open `camgrove-desktop.exe`. It is not signed, so Windows asks the first time. |
+| **macOS** 11+, Apple silicon | `macos-arm64.zip` | Not notarized: the first time, allow it in System Settings, Privacy & Security. |
+| **iOS** 16+ | `ios-unsigned.ipa` | With AltStore or SideStore, which sign it with your Apple ID. |
+| **Linux** 64-bit | `linux-x64.tar.gz` | Unpack it and run `camgrove-desktop`. |
+
+`camgrove`, in the same packages for computers, is the terminal program and the hub.
 
 ## What it does
 
@@ -66,7 +80,7 @@ on Android, only if it is signed with the same key. On an iPhone it opens the pa
 | Recordings | ✓ | ✓ | ✓ | ✓ |
 | Detection, and managing recorders | ✓ | ✓ | ✓ | without painting |
 | Settings | ✓ | ✓ | ✓ | not the advanced ones |
-| Tells when there is a new version | ✓ | | ✓ | |
+| Tells when there is a new version | ✓ | ✓ | ✓ | |
 | Being the hub | | | | ✓ |
 
 ## The hub: from outside, without opening the cameras

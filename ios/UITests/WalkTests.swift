@@ -219,6 +219,22 @@ final class WalkTests: XCTestCase {
     }
 
     /// A mode and a guard, made and taken away.
+    func testANewVersionIsSaid() {
+        app.launchArguments = ["-AppleLanguages", "(en)", "-sample_update", "9.0.0"]
+        app.launch()
+        XCTAssert(app.navigationBars["Update: 9.0.0"].waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["News\n- Better things"].exists)
+        shot("9-update")
+        app.buttons["Later"].firstMatch.tap()
+        open(tab: "Settings")
+        let line = app.buttons["updates"].firstMatch
+        for _ in 0..<5 where !line.isHittable { app.swipeUp() }
+        XCTAssert(line.label.contains("9.0.0"))
+        shot("9b-update")
+        line.tap()
+        XCTAssert(app.navigationBars["Update: 9.0.0"].waitForExistence(timeout: 10))
+    }
+
     private func rules() {
         for (new, name) in [("New mode", "Night"), ("New guard", "Yard at night")] {
             let button = app.buttons[new].firstMatch
