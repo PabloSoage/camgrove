@@ -38,7 +38,13 @@ freed in the screen of the recorder, as Reolink offers no way to do it from outs
 
 **All the settings**, in pages. Of each camera: picture, exposure, text over the video, lights, sound, recording. Of each
 device: mail server, FTP, clock and summer time, weekly restart, network, ports, domain name. And an advanced editor for
-everything else that it keeps, as timelapse, patrols or privacy masks, which are written as numbers and not drawn.
+everything else that it keeps, as timelapse or patrols.
+
+**Hidden areas**, drawn over the picture: what they cover is not seen by anybody, live or recorded. A camera that turns keeps
+each one with the place it was looking at, so there they are only turned on and off.
+
+**Adding a device with its QR**, the one on its sticker or the one that the Reolink app shows when sharing it: with the camera
+of the phone, or in a picture.
 
 **Who can enter** each camera: its users, with their passwords and what they may do.
 
@@ -47,7 +53,9 @@ everything else that it keeps, as timelapse, patrols or privacy masks, which are
 | | Android 10+ | iOS 16+ | Windows, macOS, Linux | Terminal |
 |---|:-:|:-:|:-:|:-:|
 | Siren, switches, groups | ✓ | ✓ | ✓ | ✓ |
-| Making modes and guards | ✓ | only using modes | ✓ | modes |
+| Making modes and guards | ✓ | ✓ | ✓ | modes |
+| Hidden areas | ✓ | ✓ | ✓ | as numbers |
+| Reading the QR of a device | ✓ | ✓ | | |
 | Live video and sound | ✓ | ✓ | ✓ | measures it |
 | Talking | ✓ | ✓ | ✓ | |
 | Alerts | ✓ | only while it is open | while it is open | ✓ |

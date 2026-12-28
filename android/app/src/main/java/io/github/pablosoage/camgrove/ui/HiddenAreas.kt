@@ -80,7 +80,7 @@ fun HiddenAreas(camera: String) {
     }
     Section(stringResource(R.string.hidden_areas)) {
         val small = MaterialTheme.typography.bodySmall
-        Text(stringResource(R.string.hidden_areas_about), Modifier.padding(horizontal = 16.dp), style = small)
+        Text(stringResource(R.string.hidden_areas_touch), Modifier.padding(horizontal = 16.dp), style = small)
         SwitchLine(stringResource(R.string.set_privacy_mask), hidden.on) { change(hidden.copy(on = it)) }
         if (hidden.most == 0) {
             Text(stringResource(R.string.hidden_areas_turn), Modifier.padding(horizontal = 16.dp), style = small)

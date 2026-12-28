@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Image
@@ -86,12 +87,12 @@ fun Scanner(found: (String) -> Unit) {
                 }
             }) {
                 Icon(Icons.Rounded.QrCodeScanner, null)
-                Text("  " + stringResource(if (looking) R.string.cancel else R.string.scan_qr))
+                Text(stringResource(if (looking) R.string.cancel else R.string.scan_qr), Modifier.padding(start = 8.dp))
             }
         }
         TextButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
             Icon(Icons.Rounded.Image, null)
-            Text("  " + stringResource(R.string.scan_photo))
+            Text(stringResource(R.string.scan_photo), Modifier.padding(start = 8.dp))
         }
     }
     if (!looking || back == null) return

@@ -631,7 +631,8 @@
     <string name="change_network">Change the network</string>
     <string name="quality_detail">Smooth comes sooner over the internet. It is always saved in the best.</string>
     <string name="hidden_areas">Hidden areas</string>
-    <string name="hidden_areas_about">What is covered is not seen by anybody, live or recorded. Drag over the picture to cover a part, and touch a covered one to see it again.</string>
+    <string name="hidden_areas_about" tools:ignore="UnusedResources">What is covered is not seen by anybody, live or recorded. Drag over the picture to cover a part, and touch a covered one to see it again.</string>
+    <string name="hidden_areas_touch">What is covered is not seen by anybody, live or recorded. To cover a part, press the button and drag over the picture. Touch a covered one to see it again.</string>
     <string name="hidden_areas_count">%1$s of %2$s</string>
     <string name="hidden_areas_turn">This camera turns and keeps each area with the place it was looking at: they are drawn in the Reolink app.</string>
     <string name="remove_all">Remove all</string>

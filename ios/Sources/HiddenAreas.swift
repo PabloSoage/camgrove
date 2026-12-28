@@ -47,7 +47,7 @@ struct HiddenAreas: View {
                 Toggle(t("set_privacy_mask"), isOn: .init(get: { hidden.on }, set: { on in change { $0.on = on } }))
                 if hidden.most == 0 { Text(t("hidden_areas_turn")).font(.footnote) } else { editor(hidden) }
             }
-        } header: { if now != nil { Text(t("hidden_areas")) } } footer: { if now != nil { Text(t("hidden_areas_about")) } }
+        } header: { if now != nil { Text(t("hidden_areas")) } } footer: { if now != nil { Text(t("hidden_areas_touch")) } }
             .task {
                 guard now == nil else { return }
                 await look()
