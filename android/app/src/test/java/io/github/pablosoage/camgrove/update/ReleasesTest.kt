@@ -8,6 +8,13 @@ import org.junit.Test
 
 class ReleasesTest {
 
+    private val SHA = "a1".repeat(32)
+
+    @Test
+    fun anApkThatCannotBeCheckedIsNotOffered() {
+        assertNull(Releases.apkFor(listOf(Releases.Asset("camgrove-android.apk", "u/apk", 1)), listOf("arm64-v8a")))
+    }
+
     private fun release(tag: String, body: String = "notes " + tag, draft: Boolean = false) =
         Releases.Release(
             tag = tag,
@@ -15,9 +22,9 @@ class ReleasesTest {
             body = body,
             htmlUrl = "https://example.invalid/" + tag,
             assets = listOf(
-                Releases.Asset("android-arm64-v8a-release.apk", "u/arm", 1),
-                Releases.Asset("android-x86_64-release.apk", "u/x86", 1),
-                Releases.Asset("baselineProfiles.zip", "u/zip", 1),
+                Releases.Asset("android-arm64-v8a-release.apk", "u/arm", 1, SHA),
+                Releases.Asset("android-x86_64-release.apk", "u/x86", 1, SHA),
+                Releases.Asset("baselineProfiles.zip", "u/zip", 1, SHA),
             ),
             draft = draft,
         )
@@ -64,9 +71,9 @@ class ReleasesTest {
     @Test
     fun oneApkForEveryAbi() {
         val assets = listOf(
-            Releases.Asset("camgrove-host-linux-x86_64-ubuntu26.04", "u/host", 1),
-            Releases.Asset("camgrove-windows-x86_64.exe", "u/exe", 1),
-            Releases.Asset("camgrove-android.apk", "u/apk", 1),
+            Releases.Asset("camgrove-host-linux-x86_64-ubuntu26.04", "u/host", 1, SHA),
+            Releases.Asset("camgrove-windows-x86_64.exe", "u/exe", 1, SHA),
+            Releases.Asset("camgrove-android.apk", "u/apk", 1, SHA),
         )
         assertEquals("u/apk", Releases.apkFor(assets, listOf("arm64-v8a"))!!.url)
     }

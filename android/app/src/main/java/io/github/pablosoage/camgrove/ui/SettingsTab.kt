@@ -77,7 +77,6 @@ import io.github.pablosoage.camgrove.Seen
 import io.github.pablosoage.camgrove.request
 import io.github.pablosoage.camgrove.strings
 import io.github.pablosoage.camgrove.update.AppUpdate
-import io.github.pablosoage.camgrove.update.UpdateDialog
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -170,12 +169,15 @@ fun SettingsTab() = Column(
                 AppUpdate.Status.UpToDate -> stringResource(R.string.up_to_date)
                 AppUpdate.Status.Failed -> stringResource(R.string.update_failed)
                 is AppUpdate.Status.Available -> stringResource(R.string.update_available, status.update.version)
-                else -> null
+                AppUpdate.Status.Checking -> stringResource(R.string.searching)
+                AppUpdate.Status.Idle -> stringResource(R.string.check_updates)
             },
             onClick = { AppUpdate.check(context) },
         )
-        if (status is AppUpdate.Status.Available && !AppUpdate.dismissed) {
-            UpdateDialog(status.update) { AppUpdate.dismissed = true }
+        var onStart by remember { mutableStateOf(AppUpdate.onStart) }
+        SwitchLine(stringResource(R.string.check_on_start), onStart) {
+            onStart = it
+            AppUpdate.onStart = it
         }
     }
 }

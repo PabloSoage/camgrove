@@ -17,7 +17,7 @@ object Releases {
     const val LIST_API = "https://api.github.com/repos/$OWNER/$REPO/releases?per_page=30"
     const val LATEST_API = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
 
-    /** [sha256]: as GitHub computed it when the file was uploaded, in lower-case hex; null if it does not say. */
+    /** [sha256]: as GitHub computed it when the file was uploaded, in lower-case hex; null if it does not say, and then it is not offered. */
     class Asset(val name: String, val url: String, val size: Long, val sha256: String? = null)
 
     /** The hex of GitHub's "sha256:…" digest, or null for anything else. */
@@ -109,7 +109,7 @@ object Releases {
 
     /** The APK named after the device's first supported ABI, else one with no ABI in its name. */
     fun apkFor(assets: List<Asset>, abis: List<String>): Asset? {
-        val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+        val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) && it.sha256 != null }
         abis.forEach { abi -> apks.firstOrNull { it.name.contains(abi, ignoreCase = true) }?.let { return it } }
         return apks.firstOrNull { a -> KNOWN_ABIS.none { a.name.contains(it, ignoreCase = true) } }
     }

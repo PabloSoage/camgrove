@@ -380,7 +380,7 @@
     <string name="new_password">New password</string>
     <string name="user_admin">Can change the settings</string>
     <string name="user_looks">Can only look</string>
-    <string name="check_updates" tools:ignore="UnusedResources">Look for a new version</string>
+    <string name="check_updates">Look for a new version</string>
     <string name="open_folder" tools:ignore="UnusedResources">Open the folder</string>
     <string name="general_off">Off in the recorder</string>
     <string name="general_of">Everything in %1$s</string>
@@ -653,4 +653,5 @@
     <string name="kind_visitor">Doorbell</string>
     <string name="kind_cry">Crying</string>
     <string name="nothing_like_it">Nothing of this kind that day</string>
+    <string name="check_on_start">Look for new versions when it opens</string>
 </resources>

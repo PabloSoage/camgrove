@@ -94,6 +94,26 @@ impl Store {
         self.write(&self.path, serde_json::to_vec_pretty(config)?)
     }
 
+    fn no_updates(&self) -> PathBuf {
+        self.path.with_extension("no-updates")
+    }
+
+    /// Whether the program looks for a newer one when it opens. It does, unless it was told not to.
+    pub fn looks_for_updates(&self) -> bool {
+        !self.no_updates().exists()
+    }
+
+    /// Changes it.
+    pub fn look_for_updates(&self, on: bool) -> io::Result<()> {
+        if !on {
+            return self.write(&self.no_updates(), Vec::new());
+        }
+        match std::fs::remove_file(self.no_updates()) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     fn alert(&self, id: u64) -> PathBuf {
         self.path.with_extension("alerts").join(id.to_string())
     }

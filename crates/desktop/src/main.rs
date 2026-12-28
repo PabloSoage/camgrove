@@ -36,7 +36,9 @@ fn main() -> eframe::Result {
     let open = |window: &egui::Context| {
         let app = app::App::new(window, keep::store()?, sound::microphone)?;
         // Without a word if it cannot be: not every home has internet.
-        app.look_for_updates(false);
+        if app.looks_for_updates() {
+            app.look_for_updates(false);
+        }
         #[cfg(debug_assertions)]
         let app = match pictures::Pictures::wanted(app) {
             Ok(p) => return Ok(Box::new(p) as Box<dyn eframe::App>),

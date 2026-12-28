@@ -172,7 +172,7 @@ impl App {
 
     fn version(&mut self, ui: &mut Ui) {
         ui.heading(with("version", &[env!("CARGO_PKG_VERSION")]));
-        let (mut look, mut take) = (false, None);
+        let mut look = false;
         match &self.newer {
             Newer::Looking => drop(ui.spinner()),
             Newer::Nothing | Newer::UpToDate => {
@@ -183,28 +183,10 @@ impl App {
                     }
                 });
             }
-            Newer::There(new) => {
-                ui.label(theme::strong(with("update_available", &[&new.version])));
-                ui.label(&new.notes);
-                ui.horizontal(|ui| {
-                    if ui.add(theme::primary(ui, t("download"))).clicked() {
-                        take = Some(new.clone());
-                    }
-                    if ui.button(t("open_github")).clicked() {
-                        update::open(update::PAGE.as_ref());
-                    }
-                });
-            }
-            Newer::Coming(new, n) => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(format!("{}  {} MB", new.package.name, n >> 20));
-                });
-            }
-            Newer::Here(file) => {
-                hint(ui, &file.display().to_string());
-                if let (true, Some(folder)) = (ui.button(t("open_folder")).clicked(), file.parent()) {
-                    update::open(folder.as_os_str());
+            Newer::There(new) | Newer::Coming(new, _) | Newer::Here(new, _) => {
+                let there = with("update_available", &[&new.version]);
+                if ui.add(theme::primary(ui, &there)).clicked() {
+                    self.offered = true;
                 }
             }
         }
@@ -212,7 +194,57 @@ impl App {
             self.newer = Newer::Looking;
             self.look_for_updates(true);
         }
-        if let Some(new) = take {
+        let mut on = self.store.looks_for_updates();
+        if theme::switch(ui, &mut on, t("check_on_start"), "")
+            && let Err(e) = self.store.look_for_updates(on)
+        {
+            self.tell(e.to_string());
+        }
+    }
+
+    /// What is new, and the way to have it.
+    pub(super) fn offer_update(&mut self, ui: &Ui) {
+        let (Newer::There(new) | Newer::Coming(new, _) | Newer::Here(new, _)) = &self.newer else { return };
+        if !self.offered {
+            return;
+        }
+        let new = new.clone();
+        let (mut leave, mut take) = (false, false);
+        let frame = egui::Frame::popup(ui.style()).inner_margin(20);
+        let modal = egui::Modal::new(egui::Id::unique("update")).frame(frame).show(ui.ctx(), |ui| {
+            ui.set_width(460.0);
+            ui.heading(with("update_title", &[&new.version]));
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.add(egui::Label::new(update::plain(&new.notes)).wrap());
+            });
+            ui.add_space(8.0);
+            match &self.newer {
+                Newer::Coming(_, n) if new.package.size > 0 => {
+                    ui.add(egui::ProgressBar::new(*n as f32 / new.package.size as f32).show_percentage());
+                }
+                Newer::Coming(..) => drop(ui.spinner()),
+                Newer::Here(_, file) => hint(ui, &file.display().to_string()),
+                _ => {}
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                match &self.newer {
+                    Newer::There(_) => take = ui.add(theme::primary(ui, t("download"))).clicked(),
+                    Newer::Here(_, file) => {
+                        let show = ui.add(theme::primary(ui, t("open_folder"))).clicked();
+                        if let (true, Some(folder)) = (show, file.parent()) {
+                            update::open(folder.as_os_str());
+                        }
+                    }
+                    _ => {}
+                }
+                leave = ui.button(t("later")).clicked();
+                if ui.button(t("open_github")).clicked() {
+                    update::open(update::PAGE.as_ref());
+                }
+            });
+        });
+        self.offered = !leave && !modal.should_close();
+        if take {
             self.download(new);
         }
     }

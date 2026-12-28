@@ -30,6 +30,7 @@ const HERE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
 pub struct Package {
     pub name: String,
     url: String,
+    pub size: u64,
     /// What GitHub says of it: without this it is not taken.
     sha256: String,
 }
@@ -76,7 +77,14 @@ fn release(json: &Value) -> Option<Release> {
         let sha256 = a["digest"].as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
         let url = a["browser_download_url"].as_str().filter(|u| trusted(u))?;
         let good = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit());
-        good.then(|| Some(Package { name: a["name"].as_str()?.into(), url: url.into(), sha256 }))?
+        good.then(|| {
+            Some(Package {
+                name: a["name"].as_str()?.into(),
+                url: url.into(),
+                size: a["size"].as_u64().unwrap_or(0),
+                sha256,
+            })
+        })?
     };
     Some(Release {
         number: number(tag)?,
@@ -101,6 +109,18 @@ fn pick(mut releases: Vec<Release>, installed: [u64; 3], here: &str) -> Option<U
     };
     let [a, b, c] = missed[0].number;
     Some(Update { version: format!("{a}.{b}.{c}"), notes, package })
+}
+
+/// The notes without the marks of their format.
+pub fn plain(notes: &str) -> String {
+    let lines = notes.lines().map(|l| l.trim_start_matches('#').trim().replace("**", "").replace('`', ""));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+pub fn sample() -> Update {
+    let package = Package { name: "camgrove-v9.0.0.zip".into(), url: String::new(), size: 4, sha256: String::new() };
+    Update { version: "9.0.0".into(), notes: "## News\n- **Better** `things`".into(), package }
 }
 
 /// Something of GitHub. Each redirect also has to stay there.
@@ -245,6 +265,11 @@ mod tests {
         assert_eq!(pick(all(), [0, 3, 0], "windows-x64"), None);
         assert_eq!(pick(all(), [0, 1, 0], "macos-arm64"), None);
         assert!(release(&serde_json::json!({"tag_name": "v9.0.0", "draft": true})).is_none());
+    }
+
+    #[test]
+    fn notes_lose_their_marks() {
+        assert_eq!(plain(&sample().notes), "News\n- Better things");
     }
 
     #[test]

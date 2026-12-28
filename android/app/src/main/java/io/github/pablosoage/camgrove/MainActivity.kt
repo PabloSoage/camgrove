@@ -59,6 +59,7 @@ import io.github.pablosoage.camgrove.ui.Theme
 import io.github.pablosoage.camgrove.ui.WallScreen
 import io.github.pablosoage.camgrove.ui.useHub
 import io.github.pablosoage.camgrove.update.AppUpdate
+import io.github.pablosoage.camgrove.update.UpdateDialog
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +79,11 @@ class MainActivity : ComponentActivity() {
                     return@Theme
                 }
                 Screens()
+                // Whatever is on the screen: nobody goes to the settings to see if there is a new one.
+                val update = AppUpdate.status
+                if (update is AppUpdate.Status.Available && !AppUpdate.dismissed) {
+                    UpdateDialog(update.update) { AppUpdate.dismissed = true }
+                }
                 // A link may come from anybody: it is asked before the cameras are changed for those of others.
                 link?.let { l ->
                     Confirm(

@@ -65,8 +65,7 @@ struct SettingsTab: View {
                 }
             }
             Section {
-                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-                Link(t("version", version), destination: URL(string: "https://github.com/PabloSoage/camgrove/releases")!)
+                UpdateRows()
             }
         }
         .navigationTitle(t("settings"))

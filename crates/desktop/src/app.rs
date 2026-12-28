@@ -86,7 +86,7 @@ enum Newer {
     There(update::Update),
     /// How much of it has come.
     Coming(update::Update, u64),
-    Here(PathBuf),
+    Here(update::Update, PathBuf),
 }
 
 struct Calendar {
@@ -144,6 +144,8 @@ pub struct App {
     voice: Option<(CameraId, Microphone)>,
     microphone: fn(u32, Voice) -> Option<Microphone>,
     newer: Newer,
+    /// The window of the new version is open.
+    offered: bool,
 }
 
 fn problem_text(p: Problem) -> String {
@@ -278,6 +280,7 @@ impl App {
             voice: None,
             microphone,
             newer: Newer::Nothing,
+            offered: false,
         };
         app.listen();
         app.refresh();
@@ -402,12 +405,21 @@ impl App {
         });
     }
 
+    pub fn looks_for_updates(&self) -> bool {
+        self.store.looks_for_updates()
+    }
+
+    /// Says that there is a new one, wherever the person is.
+    pub fn offer(&mut self, new: update::Update) {
+        (self.newer, self.offered) = (Newer::There(new), true);
+    }
+
     pub fn look_for_updates(&self, asked: bool) {
         self.wait(
             |_| update::check(),
             move |app, found| {
                 app.newer = match found {
-                    Ok(Some(u)) => Newer::There(u),
+                    Ok(Some(u)) => return app.offer(u),
                     Ok(None) => Newer::UpToDate,
                     Err(e) => {
                         tracing::debug!("cannot look for updates: {e}");
@@ -440,7 +452,7 @@ impl App {
                 })
             },
             |app, done| match done {
-                Ok(file) => app.newer = Newer::Here(file),
+                Ok(file) => app.newer = Newer::Here(new, file),
                 Err(e) => {
                     app.tell(format!("{}: {e}", t("download_failed")));
                     app.newer = Newer::There(new);
@@ -653,6 +665,7 @@ impl eframe::App for App {
             Page::Detection(id) => self.detection(ui, &id),
             Page::Device(id) => self.device(ui, &id),
         });
+        self.offer_update(ui);
         self.which_sirens(ui);
         self.message(ui);
     }

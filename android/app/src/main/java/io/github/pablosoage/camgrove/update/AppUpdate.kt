@@ -1,5 +1,6 @@
 package io.github.pablosoage.camgrove.update
 
+import io.github.pablosoage.camgrove.Home
 import io.github.pablosoage.camgrove.quietly
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,13 +52,18 @@ object AppUpdate {
     /** "Later" was tapped: the dialog stays closed until asked for. Process-wide too. */
     var dismissed by mutableStateOf(false)
 
+    /** Whether it is looked for when the app opens. */
+    var onStart: Boolean
+        get() = Home.prefs.getBoolean(ON_START, true)
+        set(on) = Home.prefs.edit { putBoolean(ON_START, on) }
+
     /** Checked once per process when the app opens, and never twice at once. */
     private var checkedOnStart = false
 
     fun checkOnStart(context: Context) {
         if (checkedOnStart) return
         checkedOnStart = true
-        check(context, manual = false)
+        if (onStart) check(context, manual = false)
     }
 
     /**
@@ -194,7 +201,7 @@ object AppUpdate {
                 }
             }
             val got = sha.digest().joinToString("") { "%02x".format(it) }
-            if (apk.sha256 != null && got != apk.sha256) throw IOException("The download is not the file of the release")
+            if (got != apk.sha256) throw IOException("The download is not the file of the release")
             problem(context, out)?.let { throw IOException("The download was discarded: $it") }
         } catch (e: Exception) {
             out.delete()
@@ -263,6 +270,7 @@ object AppUpdate {
         quietly { context.startActivity(intent) }
     }
 
+    private const val ON_START = "check_updates_on_start"
     private const val UPDATES_DIR = "updates"
     private const val APK = "camgrove.apk"
     private const val MAX_APK = 512L * 1024 * 1024

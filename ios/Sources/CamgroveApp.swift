@@ -5,6 +5,7 @@ import UserNotifications
 @main
 struct CamgroveApp: App {
     @StateObject private var home = Home.shared
+    @StateObject private var updates = Updates.shared
     @Environment(\.scenePhase) private var phase
     @AppStorage("lock") private var lock = false
     @State private var open = false
@@ -30,7 +31,9 @@ struct CamgroveApp: App {
             .onAppear {
                 UNUserNotificationCenter.current().delegate = notes
                 home.start()
+                updates.start()
             }
+            .sheet(isPresented: $updates.offered) { if let new = updates.new { UpdateSheet(new: new) } }
             .onOpenURL { link = $0.absoluteString }
             .alert(t("use_a_hub"), isPresented: .init(get: { link != nil }, set: { if !$0 { link = nil } }), presenting: link) { l in
                 Button(t("use_a_hub")) { Task { await home.use(hub: l) } }

@@ -378,3 +378,23 @@ fn a_part_of_the_picture_is_covered() {
         trial.window.step();
     }
 }
+
+#[test]
+fn a_new_version_is_said_and_can_wait() {
+    let mut trial = Trial::with_camera("update");
+    trial.window.state_mut().offer(crate::update::sample());
+    let title = crate::text::with("update_title", &["9.0.0"]);
+    let there = |w: &Harness<'static, App>, text: &str| w.query_by_label(text).is_some();
+    trial.until(|w| there(w, &title));
+    trial.press(t("later"));
+    trial.until(|w| !there(w, &title));
+    // It is still in the settings.
+    trial.press(t("settings"));
+    trial.press(&crate::text::with("update_available", &["9.0.0"]));
+    trial.until(|w| there(w, &title));
+    trial.press(t("later"));
+    trial.until(|w| !there(w, &title));
+    assert!(trial.window.state().looks_for_updates());
+    trial.press(t("check_on_start"));
+    trial.until(|w| !w.state().looks_for_updates());
+}
