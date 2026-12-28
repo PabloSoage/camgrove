@@ -79,7 +79,8 @@ final class WalkTests: XCTestCase {
         XCTAssert(app.buttons["Picture"].firstMatch.waitForExistence(timeout: 20))
         shot("5-settings")
         app.buttons["Picture"].firstMatch.tap()
-        XCTAssert(app.staticTexts["Text over the video"].firstMatch.waitForExistence(timeout: 20) || app.staticTexts["Image"].firstMatch.exists)
+        XCTAssert(app.staticTexts["Quality of the recordings"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssert(app.staticTexts["Brightness"].firstMatch.waitForExistence(timeout: 20))
         shot("5b-picture")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -142,6 +143,7 @@ final class WalkTests: XCTestCase {
         XCTAssert(card.waitForExistence(timeout: 10))
         card.tap()
         app.buttons["Detection"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Animals"].firstMatch.waitForExistence(timeout: 20))
         XCTAssert(app.sliders["Alarm delay (seconds)"].firstMatch.waitForExistence(timeout: 20))
         shot("8d0-delay")
         let zone = app.descendants(matching: .any)["zone"].firstMatch

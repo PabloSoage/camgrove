@@ -90,7 +90,7 @@ func t(_ name: String, _ with: String...) -> String {
 /// The name in the files of a word of the core.
 func word(_ kind: String, _ name: String) -> String {
     let others = [
-        "seen_dog_cat": "animal", "problem_account_device": "account", "choice_blackAndWhite": "black",
+        "seen_dog_cat": "animal", "kind_dog_cat": "animal", "problem_account_device": "account", "choice_blackAndWhite": "black",
         "choice_keepOff": "close", "choice_lownoise": "low_noise", "choice_anti-smearing": "no_blur",
     ]
     let key = "\(kind)_\(others["\(kind)_\(name)"] ?? name)"

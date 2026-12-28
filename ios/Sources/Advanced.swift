@@ -215,3 +215,52 @@ private struct DocumentScreen: View {
         }
     }
 }
+
+/// How the two streams of a camera are set, to choose among what it can do.
+struct Qualities: View {
+    let camera: Camera
+    @EnvironmentObject private var home: Home
+    @State private var now: [String: Json] = [:]
+    @State private var able: [String: [Json]] = [:]
+
+    var body: some View {
+        Section {
+            ForEach(["main", "sub"].filter { now[$0] != nil }, id: \.self) { which in
+                let current = text(now[which] ?? [:])
+                let all = (able[which] ?? []).reduce(into: [current]) { list, e in
+                    if !list.contains(text(e)) { list.append(text(e)) }
+                }
+                Picker(t("quality_\(which)"), selection: .init(get: { current }, set: { put(which, $0) })) {
+                    ForEach(all, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.navigationLink)
+            }
+        } header: { Text(t("quality")) } footer: { Text(t("quality_real")) }
+            .task { await look() }
+    }
+
+    private func text(_ e: Json) -> String {
+        let n = { (name: String) in e[name] as? Int ?? 0 }
+        return "\(n("width"))×\(n("height")) · \(n("fps")) fps · \(n("kbps")) kbit/s"
+    }
+
+    private func put(_ which: String, _ chosen: String) {
+        guard let old = now[which], var new = able[which]?.first(where: { text($0) == chosen }) else { return }
+        // Only the size, the speed and the bitrate are of what it can do; the rest stays.
+        (new["codec"], new["audio"]) = (old["codec"], old["audio"])
+        now[which] = new
+        Task {
+            await home.order("set_quality", camera.id, which, new, done: t("done"))
+            await look()
+        }
+    }
+
+    private func look() async {
+        let set = await Core.ask("encodings", camera.id)
+        guard set.kind == "encodings", let both = set.value as? Json else { return }
+        now = both.compactMapValues { $0 as? Json }
+        let can = await Core.ask("qualities", camera.id)
+        guard can.kind == "qualities", let lists = can.value as? [[Json]], lists.count == 2 else { return }
+        able = ["main": lists[0], "sub": lists[1]]
+    }
+}

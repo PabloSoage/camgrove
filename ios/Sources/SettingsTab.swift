@@ -209,6 +209,7 @@ struct CameraSettings: View {
         Form {
             Pages(all: ["general", "image", "light", "recording"] + (device?.recorder == false ? ["notices", "clock", "network"] : []) + ["more"], now: $page)
             if page == "more" { Extras(camera: camera) }
+            if page == "image" { Qualities(camera: camera) }
             if page == "general" {
                 Section {
                     ForEach((home.switches[camera.id] ?? [:]).keys.sorted(), id: \.self) { a in
