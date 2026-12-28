@@ -37,6 +37,32 @@ final class WalkTests: XCTestCase {
         XCTFail("\(name) does not open")
     }
 
+    /// Touches something that opens another. A lost touch is given again, and the log says so.
+    private func go(_ one: XCUIElement, to next: XCUIElement) {
+        for n in 1...3 {
+            if n > 1 { XCTContext.runActivity(named: "LOST TOUCH: \(one)") { _ in } }
+            // It may have been late, and not lost.
+            if n == 1 || one.isHittable { one.tap() }
+            if next.waitForExistence(timeout: 20) { return }
+        }
+        XCTFail("\(one) does not open \(next)")
+    }
+
+    /// The phone offers to keep the password, over the app and in another program. Nothing can be touched until it has gone.
+    private func notNow(waiting seconds: Int) {
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<seconds {
+            if let no = [phone, app].map({ $0.buttons["Not Now"].firstMatch }).first(where: \.exists) {
+                no.tap()
+                let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: no)
+                _ = XCTWaiter().wait(for: [gone], timeout: 10)
+                break
+            }
+            sleep(1)
+        }
+        sleep(2)
+    }
+
     /// A lost touch is given again, but not before asking the camera: if it had changed, the app was not saying so.
     private func turn(_ one: XCUIElement, to value: String) {
         func says(within seconds: TimeInterval) -> Bool {
@@ -86,20 +112,10 @@ final class WalkTests: XCTestCase {
 
         let card = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '/0'")).firstMatch
         XCTAssert(card.waitForExistence(timeout: 30))
-        // The phone offers to keep the password, over the app and in another program.
-        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for _ in 0..<10 {
-            if let no = [phone, app].map({ $0.buttons["Not Now"].firstMatch }).first(where: \.exists) {
-                no.tap()
-                break
-            }
-            sleep(1)
-        }
-        sleep(2)
+        notNow(waiting: 10)
         shot("2-cameras")
-        card.tap()
         let measured = app.staticTexts["measured"]
-        XCTAssert(measured.waitForExistence(timeout: 20))
+        go(card, to: measured)
         app.switches["Best quality"].tap()
         sleep(4)
         shot("3-live")
@@ -128,11 +144,9 @@ final class WalkTests: XCTestCase {
         shot("4c-people")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssert(measured.waitForExistence(timeout: 20))
-        app.navigationBars.buttons.element(boundBy: 1).tap()
-        XCTAssert(app.buttons["Picture"].firstMatch.waitForExistence(timeout: 20))
+        go(app.navigationBars.buttons.element(boundBy: 1), to: app.buttons["Picture"].firstMatch)
         shot("5-settings")
-        app.buttons["Picture"].firstMatch.tap()
-        XCTAssert(app.staticTexts["Quality of the recordings"].firstMatch.waitForExistence(timeout: 20))
+        go(app.buttons["Picture"].firstMatch, to: app.staticTexts["Quality of the recordings"].firstMatch)
         XCTAssert(app.staticTexts["Brightness"].firstMatch.waitForExistence(timeout: 20))
         shot("5b-picture")
         let hidden = app.descendants(matching: .any)["hidden"].firstMatch
@@ -151,11 +165,9 @@ final class WalkTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        app.buttons["Siren in all"].tap()
-        XCTAssert(app.buttons["Sound the siren"].waitForExistence(timeout: 5))
+        go(app.buttons["Siren in all"], to: app.buttons["Sound the siren"])
         shot("6-sirens")
-        app.buttons["Sound the siren"].tap()
-        XCTAssert(app.buttons["Stop the sirens"].waitForExistence(timeout: 10))
+        go(app.buttons["Sound the siren"], to: app.buttons["Stop the sirens"])
         app.buttons["Stop the sirens"].tap()
 
         let email = app.switches["E-mail alerts"].firstMatch
@@ -170,26 +182,19 @@ final class WalkTests: XCTestCase {
 
         // An NVR as well, next to the camera.
         open(tab: "Settings")
-        app.buttons["Add another"].firstMatch.tap()
+        go(app.buttons["Add another"].firstMatch, to: app.textFields["address"])
         type("127.0.0.1:9311", in: app.textFields["address"])
         type("secret", in: app.secureTextFields["password"])
         app.swipeUp()
         app.buttons["add"].tap()
         let manage = app.buttons["manage Yard"].firstMatch
         XCTAssert(manage.waitForExistence(timeout: 30))
-        for _ in 0..<5 {
-            if let no = [phone, app].map({ $0.buttons["Not Now"].firstMatch }).first(where: \.exists) {
-                no.tap()
-                break
-            }
-            sleep(1)
-        }
+        notNow(waiting: 5)
         shot("8-settings")
-        manage.tap()
-        XCTAssert(app.staticTexts["Cameras"].firstMatch.waitForExistence(timeout: 10))
+        go(manage, to: app.staticTexts["Cameras"].firstMatch)
         sleep(2)
         shot("8b-nvr")
-        app.buttons["Remove from here: Yard 2"].firstMatch.tap()
+        go(app.buttons["Remove from here: Yard 2"].firstMatch, to: app.alerts.buttons["Remove from here"])
         app.alerts.buttons["Remove from here"].tap()
         let back = app.buttons["Bring back"].firstMatch
         XCTAssert(back.waitForExistence(timeout: 15))
@@ -199,16 +204,14 @@ final class WalkTests: XCTestCase {
         sleep(1)
         shot("8c-nvr")
         app.swipeDown()
-        app.buttons["E-mail and FTP"].firstMatch.tap()
-        XCTAssert(app.textFields["Server (SMTP)"].firstMatch.waitForExistence(timeout: 20))
+        go(app.buttons["E-mail and FTP"].firstMatch, to: app.textFields["Server (SMTP)"].firstMatch)
         shot("8c2-mail")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         rules()
         open(tab: "Cameras")
         XCTAssert(card.waitForExistence(timeout: 10))
-        card.tap()
-        app.buttons["Detection"].firstMatch.tap()
-        XCTAssert(app.staticTexts["Animals"].firstMatch.waitForExistence(timeout: 20))
+        go(card, to: app.buttons["Detection"].firstMatch)
+        go(app.buttons["Detection"].firstMatch, to: app.staticTexts["Animals"].firstMatch)
         XCTAssert(app.sliders["Alarm delay (seconds)"].firstMatch.waitForExistence(timeout: 20))
         shot("8d0-delay")
         let zone = app.descendants(matching: .any)["zone"].firstMatch
@@ -252,7 +255,7 @@ final class WalkTests: XCTestCase {
         for (new, name) in [("New mode", "Night"), ("New guard", "Yard at night")] {
             let button = app.buttons[new].firstMatch
             reach(button)
-            button.tap()
+            go(button, to: app.textFields["name"])
             type(name + "\n", in: app.textFields["name"])
             if new == "New mode" {
                 app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'E-mail alerts'")).firstMatch.tap()
@@ -268,11 +271,11 @@ final class WalkTests: XCTestCase {
         shot("8g-rules")
         let made = app.buttons["Yard at night"].firstMatch
         reach(made)
-        made.tap()
+        go(made, to: app.navigationBars["Yard at night"])
         let remove = app.buttons["Remove"].firstMatch
         reach(remove)
         shot("8h-guard")
-        remove.tap()
+        go(remove, to: app.alerts.buttons["Remove"])
         app.alerts.buttons["Remove"].tap()
         XCTAssert(app.buttons["New guard"].firstMatch.waitForExistence(timeout: 15))
         XCTAssertFalse(made.exists)
