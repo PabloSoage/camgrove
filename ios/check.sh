@@ -14,6 +14,11 @@ xcodebuild build-for-testing "${where[@]}" -configuration Debug >"$out/build.log
 xcrun simctl boot "$device" || true
 xcrun simctl bootstatus "$device" -b
 xcrun simctl addmedia "$device" UITests/qr.png
+# The first time that a new simulator opens an app can take more than the minute that Xcode waits for it.
+xcrun simctl install "$device" build/test/Build/Products/Debug-iphonesimulator/Camgrove.app
+xcrun simctl launch "$device" io.github.pablosoage.camgrove
+sleep 15
+xcrun simctl terminate "$device" io.github.pablosoage.camgrove || true
 # The simulator is in the same network as the Mac.
 ../target/debug/camgrove demo --port 9310 --alert-every 10 ${DEMO:-} >"$out/demo.txt" 2>&1 &
 demo=$!
