@@ -35,6 +35,7 @@ struct HiddenAreas: View {
     @EnvironmentObject private var home: Home
     @State private var now: Hidden?
     @State private var first: Hidden?
+    @State private var looked = false
     @State private var photo: UIImage?
     /// Only when it is asked for: whoever goes down the page with a finger over the picture would cover it.
     @State private var drawing = false
@@ -42,17 +43,15 @@ struct HiddenAreas: View {
     @State private var last: Task<Void, Never>?
 
     var body: some View {
-        Section {
-            if let hidden = now {
+        if let hidden = now {
+            Section {
                 Toggle(t("set_privacy_mask"), isOn: .init(get: { hidden.on }, set: { on in change { $0.on = on } }))
                 if hidden.most == 0 { Text(t("hidden_areas_turn")).font(.footnote) } else { editor(hidden) }
-            }
-        } header: { if now != nil { Text(t("hidden_areas")) } } footer: { if now != nil { Text(t("hidden_areas_touch")) } }
-            .task {
-                guard now == nil else { return }
-                await look()
-                photo = Home.image(await Core.ask("photo", camera.id, "sub").value)
-            }
+            } header: { Text(t("hidden_areas")) } footer: { Text(t("hidden_areas_touch")) }
+        } else if !looked {
+            // Something has to be in sight to ask for it: nothing at all never appears.
+            ProgressView().task { await look() }
+        }
     }
 
     @ViewBuilder private func editor(_ hidden: Hidden) -> some View {
@@ -79,6 +78,7 @@ struct HiddenAreas: View {
         }
         .aspectRatio(photo.map { $0.size.width / max($0.size.height, 1) } ?? 16 / 9, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .task { if photo == nil { photo = Home.image(await Core.ask("photo", camera.id, "sub").value) } }
         .accessibilityElement().accessibilityLabel(t("hidden_areas")).accessibilityIdentifier("hidden")
         Toggle(t("cover"), isOn: $drawing).disabled(!drawing && hidden.areas.count >= hidden.most)
         HStack {
@@ -121,5 +121,6 @@ struct HiddenAreas: View {
         let answer = await Core.ask("hidden", camera.id)
         now = answer.kind == "hidden" ? Hidden(answer.value) : nil
         if first == nil { first = now }
+        looked = true
     }
 }
