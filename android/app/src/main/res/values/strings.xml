@@ -78,7 +78,7 @@
     <string name="quiet">Do not disturb for</string>
     <string name="quiet_until">Quiet until</string>
     <string name="end_quiet">Alert me again</string>
-    <string name="fluent">Fluent</string>
+    <string name="fluent">Smooth</string>
     <string name="best">Best quality</string>
     <string name="sound">Sound</string>
     <string name="talk">Talk</string>
@@ -100,7 +100,7 @@
     <string name="saving" tools:ignore="UnusedResources">Saving…</string>
     <string name="saved">Saved in the gallery</string>
     <string name="not_saved">It could not be saved</string>
-    <string name="undecodable">This device cannot show this quality: use the fluent one</string>
+    <string name="undecodable">This device cannot show this quality: use the smooth one</string>
     <string name="nothing_recorded">Nothing recorded this day</string>
     <string name="whole_files">Everything recorded</string>
     <string name="groups">Groups</string>
@@ -177,7 +177,7 @@
     <string name="download">Download</string>
     <string name="later">Later</string>
     <string name="quality_main">Quality of the recordings</string>
-    <string name="quality_sub">Quality of the fluent view</string>
+    <string name="quality_sub">Quality of the smooth view</string>
     <string name="quality_real">What it really gives is measured in the live view.</string>
     <string name="size">Size</string>
     <string name="speed">Pictures per second</string>
@@ -629,6 +629,5 @@
     <string name="password_kept">Leave it empty to keep the one it has</string>
     <string name="unsaved">There are changes that are not saved</string>
     <string name="change_network">Change the network</string>
-    <string name="fluid">Smooth</string>
     <string name="quality_detail">Smooth comes sooner over the internet. It is always saved in the best.</string>
 </resources>

@@ -284,7 +284,7 @@ fun RecordedScreen(camera: String, start: String, end: String) {
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            listOf(false to R.string.fluid, true to R.string.best).forEach { (which, name) ->
+            listOf(false to R.string.fluent, true to R.string.best).forEach { (which, name) ->
                 FilterChip(best == which, {
                     if (best != which) {
                         from = at / 1000 * 1000

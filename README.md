@@ -6,7 +6,8 @@ A light client for Reolink cameras, written in Rust, for Android, iOS, Windows, 
 that are no longer new, and for people who want the siren, the e-mail alerts and the live picture one tap away.
 
 > **Tried with two real recorders so far**, both RLN8-410, from outside and by their UID: entering, live video, photos and
-> reading their settings. Everything else has only been tried with simulated cameras that speak the same
+> reading their settings, and listing and playing what they recorded on other days. Everything else, changing settings
+> included, has only been tried with simulated cameras that speak the same
 > protocol. There are no releases yet: it has to be built.
 
 ## What it does
@@ -24,18 +25,20 @@ own card right now. Or all the cameras at once.
 **Alerts without a cloud.** With the photo, as a notification or as a phone call that fills the screen of a locked phone;
 each camera can have its own way. They are kept encrypted in the phone.
 
-**Recordings** of the camera's card or disk: by day, with what was seen, forwards at up to 8×, saved as MP4.
+**Recordings** of the camera's card or disk: by day, with what was seen, forwards at up to 8×, in the light quality or in
+the best one, saved as MP4.
 
-**What it looks for**, apart for movement, people, vehicles and animals: how sensitive it is, how long they have to be
-there, how big they have to be, where it looks, painted over the picture, and at which hours it records, warns or sounds.
+**What it looks for**, apart for movement, people, vehicles and animals: how sensitive it is, the alarm delay (how
+long they have to be there before it alerts), how big they have to be, where it looks, painted over the picture, and at which hours it records, warns or sounds.
 What is set in one camera can be copied to the others.
 
 **Several recorders** together, each with its cameras and its own page: main switches, disks, a test e-mail, its name, its
 clock, restarting and updating it. A camera can be taken away from the app and brought back; its channel can only be
 freed in the screen of the recorder, as Reolink offers no way to do it from outside.
 
-**All the settings** in one page for each camera, and an advanced editor for everything else that the camera keeps: mail
-server, FTP, timelapse, patrols, chimes, scenes.
+**All the settings**, in pages. Of each camera: picture, exposure, text over the video, lights, sound, recording. Of each
+device: mail server, FTP, clock and summer time, weekly restart, network, ports, domain name. And an advanced editor for
+everything else that it keeps, as timelapse, patrols or privacy masks, which are written as numbers and not drawn.
 
 **Who can enter** each camera: its users, with their passwords and what they may do.
 
@@ -50,7 +53,7 @@ server, FTP, timelapse, patrols, chimes, scenes.
 | Alerts | ✓ | only while it is open | while it is open | ✓ |
 | Recordings | ✓ | ✓ | ✓ | ✓ |
 | Detection, and managing recorders | ✓ | ✓ | ✓ | without painting |
-| Settings | ✓ | not the advanced ones | ✓ | not the advanced ones |
+| Settings | ✓ | ✓ | ✓ | not the advanced ones |
 | Tells when there is a new version | ✓ | | ✓ | |
 | Being the hub | | | | ✓ |
 
@@ -70,7 +73,7 @@ with one tap.
 **Without a hub**, a camera can also be reached from outside by its UID, through Reolink's servers, as the official app
 does. It is off until it is turned on for each camera, or the camera is added by its UID. The protection is then only that
 of the camera: see [SECURITY.md](SECURITY.md). When Reolink's relay has to pass it on, each connection carries some
-2 Mbit/s: enough for the fluent picture of every camera at once, as each has its own, but not for the best quality.
+2 Mbit/s: enough for the smooth picture of every camera at once, as each has its own, but not for the best quality.
 
 ## What it does not do
 

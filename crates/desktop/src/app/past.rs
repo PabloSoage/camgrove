@@ -220,7 +220,7 @@ impl App {
             theme::hint(ui, &time(end));
         });
         ui.horizontal(|ui| {
-            let ways = [(false, t("fluid").to_owned()), (true, t("best").to_owned())];
+            let ways = [(false, t("fluent").to_owned()), (true, t("best").to_owned())];
             if let Some(best) = theme::tabs(ui, &self.calendar.best, &ways) {
                 self.calendar.best = best;
                 to = Some((after(start, state.at), end));

@@ -77,7 +77,7 @@
     <string name="quiet">No molestar durante</string>
     <string name="quiet_until">En silencio hasta</string>
     <string name="end_quiet">Volver a avisar</string>
-    <string name="fluent">Fluido</string>
+    <string name="fluent">Fluida</string>
     <string name="best">Máxima calidad</string>
     <string name="sound">Sonido</string>
     <string name="talk">Hablar</string>
@@ -627,6 +627,5 @@
     <string name="password_kept">Déjala vacía para conservar la que tiene</string>
     <string name="unsaved">Hay cambios sin guardar</string>
     <string name="change_network">Cambiar la red</string>
-    <string name="fluid">Fluida</string>
     <string name="quality_detail">La fluida llega antes por internet. Al guardar siempre es la máxima.</string>
 </resources>

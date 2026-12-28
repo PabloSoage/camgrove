@@ -337,7 +337,7 @@ struct PlayView: View {
                 .buttonStyle(.bordered).tint(file == nil ? nil : .red)
             }
             Picker(t("best"), selection: $best) {
-                Text(t("fluid")).tag(false)
+                Text(t("fluent")).tag(false)
                 Text(t("best")).tag(true)
             }
             .pickerStyle(.segmented).padding(.horizontal).disabled(file != nil)
