@@ -289,22 +289,21 @@ struct RecordingsView: View {
     /// What to list: everything, or only what was made by something. With how many there are of each.
     private func kinds(_ events: [Piece]) -> some View {
         let all = (Self.main + events.flatMap(\.seen) + [only]).reduce(into: [String]()) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-                ForEach([""] + all, id: \.self) { k in
-                    let many = k.isEmpty ? events.count : events.filter { $0.seen.contains(k) }.count
-                    let name = k.isEmpty ? t("all") : word("kind", k)
-                    Button { only = k } label: {
-                        HStack(spacing: 6) {
-                            if !k.isEmpty { Drawing(what: k) }
-                            Text(name)
-                            Text("\(many)").foregroundStyle(.secondary)
-                        }
-                        .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 36)
-                        .background(only == k ? AnyShapeStyle(Color.leaf.opacity(0.22)) : AnyShapeStyle(.quaternary), in: Capsule())
+        // All in sight, in as many lines as they need.
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], spacing: 8) {
+            ForEach([""] + all, id: \.self) { k in
+                let many = k.isEmpty ? events.count : events.filter { $0.seen.contains(k) }.count
+                let name = k.isEmpty ? t("all") : word("kind", k)
+                Button { only = k } label: {
+                    HStack(spacing: 6) {
+                        if !k.isEmpty { Drawing(what: k) }
+                        Text(name).lineLimit(1).minimumScaleFactor(0.8)
+                        Text("\(many)").foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("\(name): \(many)").accessibilityAddTraits(only == k ? .isSelected : [])
+                    .font(.subheadline).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 36)
+                    .background(only == k ? AnyShapeStyle(Color.leaf.opacity(0.22)) : AnyShapeStyle(.quaternary), in: Capsule())
                 }
+                .buttonStyle(.plain).accessibilityLabel("\(name): \(many)").accessibilityAddTraits(only == k ? .isSelected : [])
             }
         }
     }

@@ -50,7 +50,7 @@
     <string name="seen_motion">Movimiento</string>
     <string name="seen_people">Una persona</string>
     <string name="seen_vehicle">Un vehículo</string>
-    <string name="seen_animal">Un animal</string>
+    <string name="seen_animal">Una mascota</string>
     <string name="seen_visitor">Llaman a la puerta</string>
     <string name="seen_face">Una cara</string>
     <string name="seen_package">Un paquete</string>
@@ -230,8 +230,8 @@
     <string name="set_people_seconds">Segundos antes de avisar de personas</string>
     <string name="set_vehicle_sensitivity">Sensibilidad a vehículos</string>
     <string name="set_vehicle_seconds">Segundos antes de avisar de vehículos</string>
-    <string name="set_animal_sensitivity">Sensibilidad a animales</string>
-    <string name="set_animal_seconds">Segundos antes de avisar de animales</string>
+    <string name="set_animal_sensitivity">Sensibilidad a mascotas</string>
+    <string name="set_animal_seconds">Segundos antes de avisar de mascotas</string>
     <string name="set_face_sensitivity">Sensibilidad a caras</string>
     <string name="set_face_seconds">Segundos antes de avisar de caras</string>
     <string name="set_package_sensitivity">Sensibilidad a paquetes</string>
@@ -441,7 +441,7 @@
     <string name="kind_motion">Movimiento</string>
     <string name="kind_people">Personas</string>
     <string name="kind_vehicle">Vehículos</string>
-    <string name="kind_animal">Animales</string>
+    <string name="kind_animal">Mascotas</string>
     <string name="kind_face">Caras</string>
     <string name="kind_package">Paquetes</string>
     <string name="kind_other">Otros</string>

@@ -55,6 +55,7 @@ fn kinds(ui: &mut Ui, found: &Recordings, only: &mut Option<String>) {
     let mut new = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+        ui.spacing_mut().button_padding = vec2(9.0, 5.0);
         for k in std::iter::once(None).chain(all.into_iter().map(Some)) {
             let look = look(ui);
             let here = only.as_deref() == k;
@@ -76,11 +77,9 @@ fn kinds(ui: &mut Ui, found: &Recordings, only: &mut Option<String>) {
             write(&name, 12.5, color);
             write(&format!("  {many}"), 12.0, look.weak);
             let fill = if here { look.soft } else { look.field };
-            let r = ui.scope(|ui| {
-                ui.spacing_mut().button_padding = vec2(9.0, 5.0);
-                ui.add(Button::new(job).fill(fill).corner_radius(14).min_size(vec2(0.0, 28.0)))
-            });
-            let r = r.inner;
+            // Whole, in the next line if it does not fit in this one.
+            let chip = Button::new(job).fill(fill).corner_radius(14).min_size(vec2(0.0, 28.0));
+            let r = ui.add(chip.wrap_mode(egui::TextWrapMode::Extend));
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, here, format!("{name}: {many}")));
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 new = Some(k.map(str::to_owned));

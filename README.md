@@ -25,7 +25,8 @@ own card right now. Or all the cameras at once.
 **Alerts without a cloud.** With the photo, as a notification or as a phone call that fills the screen of a locked phone;
 each camera can have its own way. They are kept encrypted in the phone.
 
-**Recordings** of the camera's card or disk: by day, with what was seen, forwards at up to 8×, in the light quality or in
+**Recordings** of the camera's card or disk: by day, each event with what made it (plain motion, people, animals, vehicles…)
+and a filter of each, forwards at up to 8×, in the light quality or in
 the best one, saved as MP4.
 
 **What it looks for**, apart for movement, people, vehicles and animals: how sensitive it is, the alarm delay (how

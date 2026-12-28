@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -174,7 +175,8 @@ fun RecordingsScreen(camera: String) = Page(stringResource(R.string.recordings) 
     val chosen = only.takeIf { events.isNotEmpty() }
     if (events.isNotEmpty()) {
         val kinds = (Seen.MAIN + events.flatMap { it.seen } + listOfNotNull(chosen)).distinct()
-        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        // All in sight, in as many lines as they need.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf(null) + kinds).forEach { k ->
                 val many = if (k == null) events.size else events.count { k in it.seen }
                 FilterChip(
