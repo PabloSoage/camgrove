@@ -13,7 +13,7 @@ struct DeviceScreen: View {
         Form {
             if let device = home.devices.first(where: { $0.id == id }) {
                 if let problem = device.problem { Text(word("problem", problem)).foregroundStyle(Color.alarm) }
-                Pages(all: ["general", "notices", "clock", "network"], now: $page)
+                Pages(all: ["general", "notices", "clock", "network", "more"], now: $page)
                 if page == "general" { cameras(of: device) }
                 if page == "general", let all = home.general[id] {
                     Section {
@@ -25,6 +25,9 @@ struct DeviceScreen: View {
                     } header: { Text(t("general")) } footer: { Text(t("general_detail")) }
                 }
                 Machine(device: device, page: page, care: care)
+                // Its documents are asked for through a camera that is connected.
+                let mine = home.cameras.filter { $0.device == id }
+                if page == "more", let c = mine.first(where: \.online) ?? mine.first { Extras(camera: c) }
             }
         }
         .navigationTitle(home.devices.first { $0.id == id }?.name ?? "").navigationBarTitleDisplayMode(.inline)

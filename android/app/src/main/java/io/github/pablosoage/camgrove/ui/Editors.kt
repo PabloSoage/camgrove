@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.widthIn
 import android.app.TimePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -266,11 +267,9 @@ fun CameraSettingsScreen(camera: String) = Page(Home.info.name(camera)) {
     if (device != null && !device.recorder) Machine(device, page)
 }
 
-/** The names of the pages, to go from one to another. */
+/** The names of the pages, to go from one to another. All of them are in sight. */
 @Composable
-fun Pages(all: List<String>, now: String, go: (String) -> Unit) = Row(
-    Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp),
-) {
+fun Pages(all: List<String>, now: String, go: (String) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     all.forEach { p -> FilterChip(p == now, { go(p) }, { Text(stringResource(Names.page(p))) }) }
 }
 

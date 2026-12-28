@@ -207,7 +207,8 @@ struct CameraSettings: View {
 
     var body: some View {
         Form {
-            Pages(all: ["general", "image", "light", "recording"] + (device?.recorder == false ? ["notices", "clock", "network"] : []), now: $page)
+            Pages(all: ["general", "image", "light", "recording"] + (device?.recorder == false ? ["notices", "clock", "network"] : []) + ["more"], now: $page)
+            if page == "more" { Extras(camera: camera) }
             if page == "general" {
                 Section {
                     ForEach((home.switches[camera.id] ?? [:]).keys.sorted(), id: \.self) { a in
@@ -302,16 +303,16 @@ struct Pages: View {
     @Binding var now: String
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(all, id: \.self) { p in
-                    Button { now = p } label: {
-                        Text(word("page", p)).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(now == p ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: Capsule())
-                            .foregroundStyle(now == p ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(now == p ? .isSelected : [])
+        // All of them are in sight.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 8)], spacing: 8) {
+            ForEach(all, id: \.self) { p in
+                Button { now = p } label: {
+                    Text(word("page", p)).font(.footnote).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(now == p ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: Capsule())
+                        .foregroundStyle(now == p ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 }
+                .buttonStyle(.plain).accessibilityAddTraits(now == p ? .isSelected : [])
             }
         }
         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
